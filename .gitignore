@@ -221,3 +221,30 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+# Virtual Environment
+.venv/
+venv/
+ 
+# Python Cache
+__pycache__/
+*.pyc
+ 
+# Sensitive Configuration
+.env
+.env.*
+!.env.example
+ 
+# Logs
+*.log
+ 
+# Local Databases
+*.db
+*.sqlite
+*.sqlite3
+ 
+# Temporary Files
+*.tmp
+ 
+# Operating System Files
+Thumbs.db
+.DS_Store
