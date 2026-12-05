@@ -102,7 +102,7 @@ Selected scenarios will be evaluated using detection rate, false positive rate, 
 
 | Team member | GitHub |
 | --- | --- |
-| Enshirah Ahmad Khader | [ensherahkhader4](https://github.com/ensherahkhader4) |
+| Enshirah Ahmad Khader | [enshirah-khader](https://github.com/enshirah-khader) |
 | Salma Zakaria Abed | [sal-x-x](https://github.com/sal-x-x) |
 
 **Project:** Cybersecurity Diploma Graduation Project  
