@@ -248,3 +248,10 @@ __pycache__/
 # Operating System Files
 Thumbs.db
 .DS_Store
+# Local databases and sensitive files
+/web-app/instance/
+*.db
+*.db-wal
+*.db-shm
+*.db-journal
+.env

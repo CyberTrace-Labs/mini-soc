@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>CyberTrace Technologies</title>
+    <link rel="stylesheet"
+          href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+ 
+<nav>
+    <div class="brand">CYBERTRACE TECHNOLOGIES</div>
+    <div>
+        <a href="{{ url_for('home') }}">Home</a>
+        <a href="{{ url_for('login') }}">Login</a>
+    </div>
+</nav>
+ 
+<main>
+    {% block content %}{% endblock %}
+</main>
+ 
+<footer>
+    CyberTrace Technologies | Internal Employee Portal
+</footer>
+
+{% if session.get("user_id") and request.endpoint in ["dashboard", "admin"] %}
+<form method="POST" action="{{ url_for('logout') }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <button type="submit">Logout</button>
+</form>
+{% endif %}
+
+</body>
+</html>
+
