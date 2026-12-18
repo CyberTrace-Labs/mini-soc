@@ -25,7 +25,7 @@
     CyberTrace Technologies | Internal Employee Portal
 </footer>
 
-{% if session.get("user_id") and request.endpoint in ["dashboard", "admin"] %}
+{% if session.get("user_id") and request.endpoint in ["dashboard", "admin", "soc.portal"] %}
 <form method="POST" action="{{ url_for('logout') }}">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <button type="submit">Logout</button>

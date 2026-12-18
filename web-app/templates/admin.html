@@ -1,31 +1,63 @@
- 
 {% extends "base.html" %}
- 
+
 {% block content %}
- 
+
 <span class="tag">RESTRICTED AREA</span>
- 
+
 <h1>Administration Panel</h1>
+
 <p>Manage internal company resources.</p>
- 
+
 <div class="grid">
- 
+
     <div class="card">
         <h2>User Management</h2>
         <p>Manage employee accounts.</p>
     </div>
- 
+
     <div class="card">
         <h2>Access Control</h2>
         <p>Manage roles and permissions.</p>
     </div>
- 
+
     <div class="card">
         <h2>Confidential Resources</h2>
         <p>Manage sensitive company documents.</p>
     </div>
- 
-</div>
- 
-{% endblock %}
 
+    <div class="card">
+
+        <h2>🛡️ Security Operations Center</h2>
+
+        <p>
+            Monitor security events, investigate incidents,
+            analyze risk and verify digital evidence.
+        </p>
+
+        <form method="POST"
+              action="{{ url_for('soc.portal') }}">
+
+            <input type="hidden"
+                   name="csrf_token"
+                   value="{{ csrf_token() }}">
+
+            <button type="submit"
+                    style="padding:12px 20px;
+                           margin-top:12px;
+                           background:#2563eb;
+                           color:white;
+                           border:0;
+                           border-radius:8px;
+                           cursor:pointer;">
+
+                Launch CYBER TRACE SOC
+
+            </button>
+
+        </form>
+
+    </div>
+
+</div>
+
+{% endblock %}

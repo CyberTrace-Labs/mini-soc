@@ -1,5 +1,5 @@
 import os
- 
+from soc_portal import soc_bp
 from flask import (
     Flask,
     render_template,
@@ -25,7 +25,7 @@ app.config["SESSION_COOKIE_HTTPONLY"] = True
 app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
  
 csrf = CSRFProtect(app)
- 
+app.register_blueprint(soc_bp)
  
 # Home
 @app.route("/")
@@ -69,7 +69,10 @@ def login():
                 outcome="success"
             )
  
-            return redirect(url_for("dashboard"))
+            if user["role"] == "admin":
+                return redirect(url_for("admin"))
+
+            
  
         log_event(
             event_type="LOGIN_FAILED",
