@@ -1,13 +1,49 @@
 import json
 import sqlite3
-from soc_auth import require_admin, is_current_admin
+import hashlib
+from investigation_actions import (
+    manual_verify_evidence,
+    get_report_review,
+    review_report
+)
+
 import pandas as pd
 import streamlit as st
 import plotly.express as px
 
+from soc_auth import (
+    require_admin,
+    is_current_admin,
+    get_current_investigator
+)
+
 from event_storage import DB_PATH
 from risk_engine import score_incidents
-from forensics_engine import EVIDENCE_DIR, calculate_hash
+
+from forensics_engine import EVIDENCE_DIR
+
+from chain_of_custody import (
+    load_custody,
+    verify_custody_chain
+)
+
+from evidence_mapping import (
+    get_incident_evidence,
+    incident_fingerprint,
+    verify_incident_snapshot
+)
+
+from investigation_notes import (
+    add_investigation_note,
+    get_investigation_notes
+)
+
+from incident_status import (
+    get_incident_status,
+    get_available_transitions,
+    update_incident_status,
+    get_status_history
+)
 
 
 # DASHBOARD CONFIGURATION
@@ -17,7 +53,10 @@ st.set_page_config(
     page_icon="🛡️",
     layout="wide"
 )
+
 require_admin()
+
+investigator = get_current_investigator()
 
 st.title("🛡️ CYBER TRACE")
 
@@ -27,7 +66,7 @@ st.caption(
 )
 
 
-# LOAD SECURITY DATA
+# DATA FUNCTIONS
 
 def load_events():
 
@@ -37,73 +76,230 @@ def load_events():
     )
 
     try:
+
         return pd.read_sql_query(
             "SELECT * FROM events ORDER BY timestamp",
             conn
         )
+
     finally:
+
         conn.close()
 
 
+def evidence_folders():
+
+    if not EVIDENCE_DIR.exists():
+
+        return []
+
+    return sorted(
+        [
+            folder
+            for folder in EVIDENCE_DIR.iterdir()
+            if folder.is_dir()
+            and not folder.name.startswith(".")
+            and (folder / "metadata.json").is_file()
+        ],
+        key=lambda folder:
+        (folder / "metadata.json").stat().st_mtime,
+        reverse=True
+    )
+
+
+def verify_evidence_folder(folder):
+
+    metadata = json.loads(
+        (folder / "metadata.json").read_text(
+            encoding="utf-8"
+        )
+    )
+
+    evidence_bytes = (
+        folder / "security.jsonl"
+    ).read_bytes()
+
+    current_hash = hashlib.sha256(
+        evidence_bytes
+    ).hexdigest()
+
+    verified = (
+        metadata["evidence_id"] == folder.name
+        and current_hash == metadata["original_hash"]
+        and current_hash == metadata["evidence_hash"]
+        and metadata["integrity_verified"] is True
+    )
+
+    return metadata, current_hash, verified, evidence_bytes
+
+
+def verify_saved_report(folder, report_path):
+
+    report_bytes = report_path.read_bytes()
+
+    report = json.loads(report_bytes)
+
+    report_hash = hashlib.sha256(
+        report_bytes
+    ).hexdigest()
+
+    custody_valid = verify_custody_chain(folder)
+
+    records = load_custody(folder)
+
+    recorded = any(
+        record["action"] == "REPORT_GENERATED"
+        and record["details"].get("report_id")
+        == report["report_id"]
+        and record["details"].get("report_hash")
+        == report_hash
+        for record in records
+    )
+
+    verified = (
+        custody_valid
+        and recorded
+        and report["evidence"]["evidence_id"]
+        == folder.name
+        and report_path.name
+        == f"report_{report['report_id']}.json"
+    )
+
+    return report, report_bytes, report_hash, verified
+
+
+def data_signature():
+
+    conn = sqlite3.connect(
+        DB_PATH.as_uri() + "?mode=ro",
+        uri=True
+    )
+
+    try:
+
+        count = conn.execute(
+            "SELECT COUNT(*) FROM events"
+        ).fetchone()[0]
+
+    finally:
+
+        conn.close()
+
+    files = []
+
+    for folder in evidence_folders():
+
+        paths = [
+            folder / "metadata.json",
+            folder / "security.jsonl",
+            folder / "custody.jsonl"
+        ]
+
+        paths.extend(
+            folder.glob("report_*.json")
+        )
+
+        for path in paths:
+
+            if path.is_file():
+
+                info = path.stat()
+
+                files.append((
+                    str(path),
+                    info.st_mtime_ns,
+                    info.st_size
+                ))
+
+    return count, tuple(sorted(files))
+
+
+# LOAD SOC DATA
+
 try:
+
+    initial_signature = data_signature()
+
     events = load_events()
+
     incidents = score_incidents()
 
+    folders = evidence_folders()
+
+    statuses = {
+        incident["incident_id"]:
+        get_incident_status(incident["incident_id"])
+        for incident in incidents
+    }
+
 except Exception as error:
+
     st.error(f"Unable to load SOC data: {error}")
+
     st.stop()
 
 
 # SIDEBAR
 
 st.sidebar.title("CYBER TRACE")
+
 st.sidebar.caption("Security Operations Center")
 
+st.sidebar.success(
+    f"Investigator: {investigator['username']}"
+)
+
+st.sidebar.caption(
+    f"Role: {investigator['role']}"
+)
+
 st.sidebar.button("Refresh Dashboard")
+
+auto_refresh = st.sidebar.checkbox(
+    "Automatic Refresh",
+    value=True
+)
 
 st.sidebar.info(
     "Data Source: Local SOC Database"
 )
 
 
-# AUTOMATIC REFRESH
-
 @st.fragment(run_every=5)
-def monitor_database(previous_count):
+def monitor_database(previous_signature):
 
     if not is_current_admin():
+
         st.rerun()
 
-   
+    if not auto_refresh:
+
+        st.caption("Auto Refresh: PAUSED")
+
+        return
+
     try:
 
-        conn = sqlite3.connect(
-            DB_PATH.as_uri() + "?mode=ro",
-            uri=True
-        )
-
-        try:
-            current_count = conn.execute(
-                "SELECT COUNT(*) FROM events"
-            ).fetchone()[0]
-        finally:
-            conn.close()
+        current_signature = data_signature()
 
         st.success("Auto Refresh: ENABLED")
 
         st.caption(
-            "Checking for new events every 5 seconds"
+            "Monitoring events, evidence and reports."
         )
 
-        if current_count != previous_count:
+        if current_signature != previous_signature:
+
             st.rerun()
 
-    except sqlite3.Error:
-        st.warning("Waiting for database...")
+    except (sqlite3.Error, OSError):
+
+        st.warning("Waiting for SOC data...")
 
 
 with st.sidebar:
-    monitor_database(len(events))
+
+    monitor_database(initial_signature)
 
 
 # SECURITY METRICS
@@ -117,23 +313,35 @@ high_risk = sum(
     for i in incidents
 )
 
-col1, col2, col3, col4 = st.columns(4)
+active_incidents = sum(
+    statuses[i["incident_id"]]
+    in ["OPEN", "INVESTIGATING"]
+    for i in incidents
+)
 
-col1.metric("Security Events", len(events))
-col2.metric("Security Alerts", total_alerts)
-col3.metric("Security Incidents", len(incidents))
-col4.metric("High / Critical Risk", high_risk)
+a, b, c, d, e = st.columns(5)
+
+a.metric("Security Events", len(events))
+
+b.metric("Security Alerts", total_alerts)
+
+c.metric("Security Incidents", len(incidents))
+
+d.metric("High / Critical Risk", high_risk)
+
+e.metric("Active Incidents", active_incidents)
 
 st.divider()
 
 
-# DASHBOARD NAVIGATION
+# NAVIGATION
 
-overview, event_tab, incident_tab, forensic_tab = st.tabs([
+overview, event_tab, incident_tab, forensic_tab, report_tab = st.tabs([
     "SOC Overview",
     "Security Events",
     "Incident Investigation",
-    "Digital Forensics"
+    "Digital Forensics",
+    "Forensic Reports"
 ])
 
 
@@ -215,14 +423,36 @@ with overview:
                 "Alerts": i["alert_count"],
                 "Evidence": i["evidence_count"],
                 "Risk Score": i["risk_score"],
-                "Risk Level": i["risk_level"]
+                "Risk Level": i["risk_level"],
+                "Status": statuses[i["incident_id"]]
             }
             for i in incidents
         ])
 
-        st.dataframe(summary, hide_index=True)
+        st.dataframe(
+            summary,
+            hide_index=True
+        )
+
+        status_counts = (
+            summary["Status"]
+            .value_counts()
+            .rename_axis("Status")
+            .reset_index(name="Count")
+        )
+
+        fig = px.pie(
+            status_counts,
+            names="Status",
+            values="Count",
+            hole=0.45,
+            title="Incident Status Distribution"
+        )
+
+        st.plotly_chart(fig)
 
     else:
+
         st.info("No security incidents detected.")
 
 
@@ -247,6 +477,7 @@ with event_tab:
     filtered_events = events
 
     if selected_type != "All":
+
         filtered_events = events[
             events["event_type"] == selected_type
         ]
@@ -295,7 +526,9 @@ with incident_tab:
 
         incident = incident_map[selected_id]
 
-        a, b, c, d = st.columns(4)
+        current_status = statuses[selected_id]
+
+        a, b, c, d, e = st.columns(5)
 
         a.metric(
             "Risk Score",
@@ -317,13 +550,18 @@ with incident_tab:
             incident["evidence_count"]
         )
 
+        e.metric(
+            "Status",
+            current_status
+        )
+
         st.progress(
             incident["risk_score"] / 100
         )
 
         st.write(
             "Incident ID:",
-            incident["incident_id"]
+            selected_id
         )
 
         st.write(
@@ -396,28 +634,119 @@ with incident_tab:
                 hide_index=True
             )
 
-        st.subheader(
-            "Recommended Response Actions"
+        st.divider()
+
+        st.subheader("Linked Digital Evidence")
+
+        links = get_incident_evidence(
+            selected_id
         )
 
-        recommendations = {
+        if links:
 
+            link_results = []
+
+            fingerprint = incident_fingerprint(
+                incident
+            )
+
+            for link in links:
+
+                verified = False
+
+                current_version = (
+                    link["fingerprint"] == fingerprint
+                )
+
+                try:
+
+                    folder = (
+                        EVIDENCE_DIR
+                        / link["evidence_id"]
+                    )
+
+                    metadata, _, integrity, snapshot = (
+                        verify_evidence_folder(folder)
+                    )
+
+                    custody_valid = (
+                        verify_custody_chain(folder)
+                    )
+
+                    records = load_custody(folder)
+
+                    custody_link = any(
+                        record["action"]
+                        == "INCIDENT_LINKED"
+                        and record["details"].get(
+                            "incident_id"
+                        ) == selected_id
+                        and record["details"].get(
+                            "fingerprint"
+                        ) == fingerprint
+                        for record in records
+                    )
+
+                    verified = (
+                        current_version
+                        and integrity
+                        and custody_valid
+                        and custody_link
+                        and verify_incident_snapshot(
+                            incident,
+                            snapshot
+                        )
+                    )
+
+                except Exception:
+
+                    verified = False
+
+                link_results.append({
+                    "Evidence ID": link["evidence_id"],
+                    "Linked At": link["linked_at"],
+                    "Current Version": current_version,
+                    "Verification": (
+                        "VERIFIED"
+                        if verified
+                        else (
+                            "HISTORICAL"
+                            if not current_version
+                            else "NOT VERIFIED"
+                        )
+                    )
+                })
+
+            st.dataframe(
+                pd.DataFrame(link_results),
+                hide_index=True
+            )
+
+        else:
+
+            st.info(
+                "No evidence links available yet."
+            )
+
+        st.divider()
+
+        st.subheader("Recommended Response Actions")
+
+        recommendations = {
             "POSSIBLE_BRUTE_FORCE": [
                 "Review suspicious authentication activity.",
                 "Apply login rate limiting and consider MFA.",
                 "Investigate the source IP and related events."
             ],
-
             "UNAUTHORIZED_ACCESS": [
                 "Review user roles and access permissions.",
                 "Investigate unauthorized resource access.",
-                "Verify that RBAC policies remain effective."
+                "Verify RBAC policies."
             ],
-
             "CSRF_VIOLATION": [
                 "Review the rejected request.",
-                "Verify CSRF protection on sensitive forms.",
-                "Monitor for repeated suspicious requests."
+                "Verify CSRF protection.",
+                "Monitor repeated suspicious requests."
             ]
         }
 
@@ -430,12 +759,166 @@ with incident_tab:
         }
 
         for action in sorted(actions):
+
             st.write("• " + action)
 
         st.caption(
             "Recommendations require analyst review. "
             "No automated response has been executed."
         )
+
+        st.divider()
+
+
+        # INCIDENT STATUS MANAGEMENT
+
+        st.subheader("Incident Status Management")
+
+        st.write(
+            "Current Status:",
+            current_status
+        )
+
+        available = get_available_transitions(
+            selected_id
+        )
+
+        if available:
+
+            with st.form(
+                key=f"status_form_{selected_id}"
+            ):
+
+                new_status = st.selectbox(
+                    "New Status",
+                    available
+                )
+
+                reason = st.text_area(
+                    "Reason for Status Change",
+                    max_chars=2000
+                )
+
+                change_status = st.form_submit_button(
+                    "Update Incident Status"
+                )
+
+            if change_status:
+
+                try:
+
+                    update_incident_status(
+                        selected_id,
+                        new_status,
+                        reason
+                    )
+
+                    st.session_state["soc_notice"] = (
+                        "Incident status updated successfully."
+                    )
+
+                    st.rerun()
+
+                except Exception as error:
+
+                    st.error(str(error))
+
+        history = get_status_history(
+            selected_id
+        )
+
+        with st.expander("Status Change History"):
+
+            if history:
+
+                st.dataframe(
+                    pd.DataFrame(history),
+                    hide_index=True
+                )
+
+            else:
+
+                st.info(
+                    "No status changes recorded."
+                )
+
+        st.divider()
+
+        # INVESTIGATION NOTES
+
+        st.subheader("Investigation Notes")
+
+        st.caption(
+            f"Authenticated Investigator: "
+            f"{investigator['username']}"
+        )
+
+        with st.form(
+            key=f"note_form_{selected_id}",
+            clear_on_submit=True
+        ):
+
+            note = st.text_area(
+                "Investigation Findings",
+                max_chars=5000,
+                placeholder=(
+                    "Enter observations, findings "
+                    "or recommended actions..."
+                )
+            )
+
+            save_note = st.form_submit_button(
+                "Save Investigation Note"
+            )
+
+        if save_note:
+
+            try:
+
+                add_investigation_note(
+                    selected_id,
+                    note
+                )
+
+                st.success(
+                    "Investigation note saved successfully."
+                )
+
+            except Exception as error:
+
+                st.error(str(error))
+
+        notes = get_investigation_notes(
+            selected_id
+        )
+
+        st.subheader("Previous Investigation Notes")
+
+        if notes:
+
+            for item in notes:
+
+                with st.container(border=True):
+
+                    st.write(
+                        item["investigator_username"]
+                    )
+
+                    st.caption(
+                        item["created_at"]
+                    )
+
+                    st.text(item["note"])
+
+                    st.caption(
+                        f"Note ID: {item['note_id']}"
+                    )
+
+        else:
+
+            st.info(
+                "No investigation notes recorded."
+            )
 
 
 # DIGITAL FORENSICS
@@ -444,50 +927,34 @@ with forensic_tab:
 
     st.subheader("Digital Evidence & Integrity")
 
-    folders = []
-
-    if EVIDENCE_DIR.exists():
-
-        folders = [
-            folder
-            for folder in EVIDENCE_DIR.iterdir()
-            if folder.is_dir()
-            and (folder / "metadata.json").is_file()
-        ]
-
     if not folders:
 
-        st.info("No collected evidence available.")
+        st.info(
+            "No collected evidence available."
+        )
 
     else:
 
-        latest = max(
-            folders,
-            key=lambda folder: (
-                folder / "metadata.json"
-            ).stat().st_mtime
+        folder_map = {
+            folder.name: folder
+            for folder in folders
+        }
+
+        selected_evidence = st.selectbox(
+            "Select Evidence",
+            list(folder_map.keys())
         )
+
+        folder = folder_map[selected_evidence]
 
         try:
 
-            metadata = json.loads(
-                (latest / "metadata.json").read_text(
-                    encoding="utf-8"
-                )
+            metadata, current_hash, verified, evidence_bytes = (
+                verify_evidence_folder(folder)
             )
 
-            evidence_path = (
-                latest / "security.jsonl"
-            )
-
-            current_hash = calculate_hash(
-                evidence_path
-            )
-
-            verified = (
-                current_hash == metadata["original_hash"]
-                and current_hash == metadata["evidence_hash"]
-                and metadata["integrity_verified"]
+            custody_verified = verify_custody_chain(
+                folder
             )
 
             if verified:
@@ -502,14 +969,38 @@ with forensic_tab:
                     "EVIDENCE INTEGRITY FAILED"
                 )
 
-            st.write(
-                "Evidence ID:",
-                metadata["evidence_id"]
+            if custody_verified:
+
+                st.success(
+                    "CHAIN OF CUSTODY VERIFIED"
+                )
+
+            else:
+
+                st.error(
+                    "CHAIN OF CUSTODY INTEGRITY FAILED"
+                )
+
+            a, b, c = st.columns(3)
+
+            a.metric(
+                "Algorithm",
+                metadata["algorithm"]
+            )
+
+            b.metric(
+                "File Size",
+                f"{metadata['file_size']} B"
+            )
+
+            c.metric(
+                "Integrity",
+                "VERIFIED" if verified else "FAILED"
             )
 
             st.write(
-                "Algorithm:",
-                metadata["algorithm"]
+                "Evidence ID:",
+                metadata["evidence_id"]
             )
 
             st.write(
@@ -518,50 +1009,65 @@ with forensic_tab:
             )
 
             st.write(
-                "File Size:",
-                metadata["file_size"],
-                "bytes"
+                "Original Source:",
+                metadata["original_source"]
             )
 
-            st.caption("Original SHA-256 Hash")
+            st.caption("Original SHA-256")
 
             st.code(
                 metadata["original_hash"]
             )
 
-            st.caption("Current SHA-256 Hash")
+            st.caption("Current SHA-256")
 
             st.code(current_hash)
+
+            if st.button(
+                "Verify Evidence Integrity",
+                key=f"verify_{selected_evidence}"
+            ):
+                try:
+                    result = manual_verify_evidence(metadata["evidence_id"])
+                    if result["evidence_verified"] and result["custody_verified"]:
+                        st.session_state["soc_notice"] = (
+                            "Evidence verified successfully by " + result["investigator"]
+                        )
+                        st.rerun()
+                    else:
+                        st.error(
+                            "Integrity verification failed. "
+                            "Result recorded in Chain of Custody."
+                        )
+                except Exception as error:
+                    st.error(f"Verification failed: {error}")
 
             st.divider()
 
             st.subheader("Chain of Custody")
 
-            custody_path = (
-                latest / "custody.jsonl"
-            )
+            custody = load_custody(folder)
 
-            if custody_path.exists():
-
-                custody = [
-                    json.loads(line)
-                    for line in custody_path.read_text(
-                        encoding="utf-8"
-                    ).splitlines()
-                    if line.strip()
-                ]
+            if custody:
 
                 st.dataframe(
                     pd.DataFrame([
                         {
                             "Timestamp": r["timestamp"],
-                            "Analyst": r["actor"],
-                            "Action": r["action"]
+                            "Actor": r["actor"],
+                            "Action": r["action"],
+                            "Record Hash": r["record_hash"]
                         }
                         for r in custody
                     ]),
                     hide_index=True
                 )
+
+                with st.expander(
+                    "Full Chain of Custody Records"
+                ):
+
+                    st.json(custody)
 
             else:
 
@@ -569,25 +1075,69 @@ with forensic_tab:
                     "No custody records found."
                 )
 
-            st.divider()
+        except Exception as error:
 
-            st.subheader("Saved Evidence Report")
-
-            reports = list(
-                latest.glob("report_*.json")
+            st.error(
+                f"Evidence verification unavailable: {error}"
             )
 
-            if reports:
 
-                report_path = max(
-                    reports,
-                    key=lambda p: p.stat().st_mtime
+# FORENSIC REPORTS
+
+with report_tab:
+
+    st.subheader("Forensic Investigation Reports")
+
+    report_map = {}
+
+    for folder in folders:
+
+        for path in sorted(
+            folder.glob("report_*.json"),
+            reverse=True
+        ):
+
+            report_map[
+                f"{folder.name}/{path.name}"
+            ] = (folder, path)
+
+    if not report_map:
+
+        st.info(
+            "No forensic reports available."
+        )
+
+    else:
+
+        selected_report = st.selectbox(
+            "Select Forensic Report",
+            list(report_map.keys()),
+            format_func=lambda x: (
+                x.split("/")[-1]
+            )
+        )
+
+        folder, report_path = report_map[
+            selected_report
+        ]
+
+        try:
+
+            report, report_bytes, report_hash, report_verified = (
+                verify_saved_report(
+                    folder,
+                    report_path
                 )
+            )
 
-                report = json.loads(
-                    report_path.read_text(
-                        encoding="utf-8"
-                    )
+            _, _, evidence_verified, _ = (
+                verify_evidence_folder(folder)
+            )
+
+            if report_verified and evidence_verified:
+
+                st.success(
+                    "REPORT AND EVIDENCE INTEGRITY VERIFIED"
                 )
 
                 st.write(
@@ -600,31 +1150,111 @@ with forensic_tab:
                     report["generated_at"]
                 )
 
+                st.write(
+                    "Generated By:",
+                    report["generated_by"]
+                )
+
+                review = get_report_review(
+                    folder.name, report["report_id"], report_hash
+                )
+                st.write("Report Status:", review["status"])
+
+                if review["status"] == "PENDING_REVIEW":
+                    st.warning("Awaiting investigator review.")
+                    with st.form(key=f"review_{report['report_id']}"):
+                        decision = st.radio(
+                            "Review Decision", ["APPROVED", "REJECTED"], horizontal=True
+                        )
+                        reason = st.text_area("Review Reason", max_chars=2000)
+                        submitted = st.form_submit_button("Submit Review")
+
+                    if submitted:
+                        try:
+                            result = review_report(
+                                folder.name, report["report_id"], decision, reason
+                            )
+                            st.session_state["soc_notice"] = (
+                                "Report " + result["status"] + " by " + result["reviewed_by"]
+                            )
+                            st.rerun()
+                        except Exception as error:
+                            st.error(str(error))
+                else:
+                    if review["status"] == "APPROVED":
+                        st.success("Report approved by investigator.")
+                    else:
+                        st.error("Report rejected by investigator.")
+                    st.write("Reviewed By:", review["reviewed_by"])
+                    st.write("Reviewed At:", review["reviewed_at"])
+                    st.write("Review Reason:")
+                    st.text(review["reason"])
+
+                st.divider()
+
+                st.metric(
+                    "Verified Incidents",
+                    report["total_incidents"]
+                )
+
+                st.caption("Report SHA-256")
+
+                st.code(report_hash)
+
                 st.dataframe(
                     pd.DataFrame([
                         {
                             "Incident ID": i["incident_id"],
+                            "Username": i["username"],
+                            "Risk Score": i["risk_score"],
+                            "Risk Level": i["risk_level"],
                             "Evidence Link Verified":
-                                i["evidence_link_verified"]
+                            i["evidence_link_verified"]
                         }
                         for i in report["incidents"]
                     ]),
                     hide_index=True
                 )
 
+                with st.expander(
+                    "Full Forensic Report"
+                ):
+
+                    st.json(report)
+
+                st.download_button(
+                    label="Download Verified Report",
+                    data=report_bytes,
+                    file_name=report_path.name,
+                    mime="application/json"
+                )
+
                 st.caption(
-                    "Link verification results belong to "
-                    "the saved evidence report."
+                    "This report represents the incident "
+                    "and evidence state at generation time."
                 )
 
             else:
 
-                st.info(
-                    "No saved evidence report found."
+                st.error(
+                    "REPORT OR EVIDENCE INTEGRITY FAILED"
+                )
+
+                st.warning(
+                    "Report download has been disabled."
                 )
 
         except Exception as error:
 
             st.error(
-                f"Evidence verification unavailable: {error}"
+                f"Unable to verify report: {error}"
             )
+
+
+if "soc_notice" in st.session_state:
+
+    st.toast(
+        st.session_state.pop("soc_notice")
+    )
+
+    

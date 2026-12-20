@@ -1,4 +1,3 @@
-
 import sqlite3
 
 from collections import defaultdict, deque
@@ -7,6 +6,7 @@ from event_storage import DB_PATH
 
 
 FAILED_LOGIN_THRESHOLD = 5
+
 TIME_WINDOW = timedelta(minutes=5)
 
 
@@ -20,41 +20,50 @@ def detect_threats():
     conn.row_factory = sqlite3.Row
 
     try:
+
         events = conn.execute("""
             SELECT * FROM events
-            ORDER BY timestamp
+            ORDER BY timestamp, event_id
         """).fetchall()
 
     finally:
+
         conn.close()
 
     alerts = []
+
     failed_attempts = defaultdict(deque)
+
+    recent_brute_force = {}
 
     for event in events:
 
         event_type = event["event_type"]
+
         username = event["username"]
+
         source_ip = event["source_ip"]
 
         timestamp = datetime.fromisoformat(
             event["timestamp"]
         )
 
-        # DET-001: Possible Brute Force
-        if event_type == "LOGIN_FAILED":
+        key = (
+            event["source"],
+            source_ip,
+            username
+        )
 
-            key = (
-                event["source"],
-                source_ip,
-                username
-            )
+        # DET-001: Possible Brute Force
+
+        if event_type == "LOGIN_FAILED":
 
             attempts = failed_attempts[key]
 
             while attempts and (
                 timestamp - attempts[0][0] > TIME_WINDOW
             ):
+
                 attempts.popleft()
 
             attempts.append(
@@ -63,6 +72,10 @@ def detect_threats():
 
             if len(attempts) >= FAILED_LOGIN_THRESHOLD:
 
+                evidence_ids = [
+                    item[1] for item in attempts
+                ]
+
                 alerts.append({
                     "rule_id": "DET-001",
                     "alert_type": "POSSIBLE_BRUTE_FORCE",
@@ -70,15 +83,54 @@ def detect_threats():
                     "timestamp": event["timestamp"],
                     "source_ip": source_ip,
                     "username": username,
-                    "event_count": len(attempts),
-                    "evidence_ids": [
-                        item[1] for item in attempts
-                    ]
+                    "event_count": len(evidence_ids),
+                    "evidence_ids": evidence_ids
                 })
+
+                recent_brute_force[key] = {
+                    "timestamp": timestamp,
+                    "evidence_ids": evidence_ids
+                }
 
                 attempts.clear()
 
+        # DET-004: Login Success After Brute Force
+
+        elif event_type == "LOGIN_SUCCESS":
+
+            previous_attack = recent_brute_force.pop(
+                key,
+                None
+            )
+
+            if (
+                username
+                and previous_attack is not None
+                and timedelta(0)
+                <= timestamp - previous_attack["timestamp"]
+                <= TIME_WINDOW
+            ):
+
+                evidence_ids = (
+                    previous_attack["evidence_ids"]
+                    + [event["event_id"]]
+                )
+
+                alerts.append({
+                    "rule_id": "DET-004",
+                    "alert_type": "LOGIN_SUCCESS_AFTER_BRUTE_FORCE",
+                    "severity": "HIGH",
+                    "timestamp": event["timestamp"],
+                    "source_ip": source_ip,
+                    "username": username,
+                    "event_count": len(evidence_ids),
+                    "evidence_ids": evidence_ids
+                })
+
+            failed_attempts.pop(key, None)
+
         # DET-002: Unauthorized Access
+
         elif event_type == "ACCESS_DENIED":
 
             alerts.append({
@@ -89,10 +141,13 @@ def detect_threats():
                 "source_ip": source_ip,
                 "username": username,
                 "event_count": 1,
-                "evidence_ids": [event["event_id"]]
+                "evidence_ids": [
+                    event["event_id"]
+                ]
             })
 
         # DET-003: CSRF Violation
+
         elif event_type == "CSRF_REJECTED":
 
             alerts.append({
@@ -103,7 +158,9 @@ def detect_threats():
                 "source_ip": source_ip,
                 "username": username,
                 "event_count": 1,
-                "evidence_ids": [event["event_id"]]
+                "evidence_ids": [
+                    event["event_id"]
+                ]
             })
 
     return alerts
@@ -114,6 +171,7 @@ if __name__ == "__main__":
     alerts = detect_threats()
 
     print("\n=== CYBER TRACE: Detection Engine ===")
+
     print("Total Alerts:", len(alerts))
 
     for alert in alerts:
@@ -121,4 +179,5 @@ if __name__ == "__main__":
         print("\n------------------------------")
 
         for key, value in alert.items():
+
             print(f"{key}: {value}")

@@ -1,152 +1,234 @@
-
+ 
 import json
 import uuid
 import hashlib
-import pandas as pd
-
-from io import BytesIO
+import os
+ 
 from datetime import datetime, timezone
-from correlation_engine import correlate_alerts
+ 
+from risk_engine import score_incidents
 from forensics_engine import EVIDENCE_DIR
-from log_processor import process_logs
-from chain_of_custody import record_custody
-
-
-def generate_report():
-
-    folders = [
-        folder for folder in EVIDENCE_DIR.iterdir()
-        if folder.is_dir()
-        and (folder / "metadata.json").is_file()
-    ]
-
-    if not folders:
-        raise FileNotFoundError("No evidence found")
-
-    latest = max(
-        folders,
-        key=lambda folder:
-        (folder / "metadata.json").stat().st_mtime
-    )
-
+ 
+from evidence_mapping import (
+    get_incident_evidence,
+    incident_fingerprint,
+    verify_incident_snapshot
+)
+ 
+from chain_of_custody import (
+    SYSTEM_ACTOR,
+    record_custody,
+    load_custody,
+    verify_custody_chain
+)
+ 
+ 
+def generate_report(
+    evidence_id,
+    incidents=None,
+    actor=SYSTEM_ACTOR
+):
+ 
+    evidence_id = str(uuid.UUID(evidence_id))
+ 
+    folder = EVIDENCE_DIR / evidence_id
+ 
     metadata = json.loads(
-        (latest / "metadata.json").read_text(
+        (folder / "metadata.json").read_text(
             encoding="utf-8"
         )
     )
-
-    evidence_path = latest / metadata["evidence_file"]
-
+ 
+    if metadata["evidence_id"] != evidence_id:
+        raise ValueError("Evidence ID mismatch.")
+ 
+    evidence_path = folder / "security.jsonl"
+ 
     evidence_bytes = evidence_path.read_bytes()
-
+ 
     current_hash = hashlib.sha256(
         evidence_bytes
     ).hexdigest()
-
+ 
     verified = (
         current_hash == metadata["evidence_hash"]
         and current_hash == metadata["original_hash"]
-        and metadata["integrity_verified"]
+        and metadata["integrity_verified"] is True
     )
-
+ 
     if not verified:
-        raise ValueError("Evidence integrity failed")
-
-    snapshot = process_logs(
-        pd.read_json(
-            BytesIO(evidence_bytes), lines=True
+        raise ValueError("Evidence integrity failed.")
+ 
+    custody_verified = verify_custody_chain(folder)
+ 
+    if not custody_verified:
+        raise ValueError(
+            "Chain of custody integrity failed."
         )
-    )
-
-    snapshot_events = {}
-
-    for _, row in snapshot.iterrows():
-
-        event = {
-            key: None if pd.isna(value) else value
-            for key, value in row.items()
-        }
-
-        event["timestamp"] = (
-            row["timestamp"].isoformat()
-        )
-
-        snapshot_events[event["event_id"]] = event
-
-    incidents = correlate_alerts()
-
+ 
+    if incidents is None:
+        incidents = score_incidents()
+ 
+    custody = load_custody(folder)
+ 
+    verified_incidents = []
+ 
     for incident in incidents:
-
-        incident["evidence_id"] = metadata["evidence_id"]
-
-        incident["evidence_link_verified"] = all(
-            snapshot_events.get(event["event_id"]) == event
-            for event in incident["timeline"]
+ 
+        fingerprint = incident_fingerprint(incident)
+ 
+        links = get_incident_evidence(
+            incident["incident_id"]
         )
-
-    custody_path = latest / "custody.jsonl"
-
-    custody = []
-
-    if custody_path.exists():
-
-        custody = [
-            json.loads(line)
-            for line in custody_path.read_text(
-                encoding="utf-8"
-            ).splitlines()
-        ]
-
+ 
+        matching_link = any(
+            link["evidence_id"] == evidence_id
+            and link["fingerprint"] == fingerprint
+            for link in links
+        )
+ 
+        if not matching_link:
+            continue
+ 
+        if not verify_incident_snapshot(
+            incident,
+            evidence_bytes
+        ):
+            continue
+ 
+        custody_link = any(
+            record["action"] == "INCIDENT_LINKED"
+            and record["details"].get("incident_id")
+            == incident["incident_id"]
+            and record["details"].get("fingerprint")
+            == fingerprint
+            for record in custody
+        )
+ 
+        if not custody_link:
+            continue
+ 
+        report_incident = dict(incident)
+ 
+        report_incident["evidence_id"] = evidence_id
+ 
+        report_incident["evidence_link_verified"] = True
+ 
+        report_incident["fingerprint"] = fingerprint
+ 
+        verified_incidents.append(report_incident)
+ 
+    if not verified_incidents:
+ 
+        raise ValueError(
+            "No verified incidents linked to this evidence."
+        )
+ 
+    report_id = str(uuid.uuid4())
+ 
     report = {
-        "report_id": str(uuid.uuid4()),
+        "report_id": report_id,
         "project": "CYBER TRACE",
+        "report_type": "FORENSIC_INVESTIGATION",
         "generated_at": datetime.now(
             timezone.utc
         ).isoformat(),
-        "total_incidents": len(incidents),
+        "generated_by": actor,
+        "report_status": "PENDING_REVIEW",
+        "total_incidents": len(verified_incidents),
         "integrity_verified": verified,
+        "custody_integrity_verified": custody_verified,
         "evidence": metadata,
         "chain_of_custody": custody,
-        "incidents": incidents
+        "incidents": verified_incidents
     }
-
-    report_path = latest / (
-        "report_" + report["report_id"] + ".json"
+ 
+    report_bytes = json.dumps(
+        report,
+        indent=4,
+        ensure_ascii=False
+    ).encode("utf-8")
+ 
+    report_hash = hashlib.sha256(
+        report_bytes
+    ).hexdigest()
+ 
+    report_path = folder / (
+        f"report_{report_id}.json"
     )
-
-    with report_path.open(
-        "x", encoding="utf-8"
-    ) as file:
-        json.dump(report, file, indent=4)
-
-    actor = input("Enter analyst ID: ").strip()
-
-    if actor:
-        record_custody(
-            latest,
-            actor,
-            "REPORT_GENERATED",
-            {"report_id": report["report_id"]}
-        )
-
+ 
+    temporary_path = folder / (
+        f".pending-report_{report_id}.tmp"
+    )
+ 
+    try:
+ 
+        with temporary_path.open("xb") as file:
+ 
+            file.write(report_bytes)
+ 
+            file.flush()
+ 
+            os.fsync(file.fileno())
+ 
+        temporary_path.rename(report_path)
+ 
+    except Exception:
+ 
+        temporary_path.unlink(missing_ok=True)
+ 
+        raise
+ 
+    record_custody(
+        folder,
+        actor,
+        "REPORT_GENERATED",
+        {
+            "report_id": report_id,
+            "report_hash": report_hash,
+            "algorithm": "SHA-256",
+            "total_incidents": len(verified_incidents),
+            "report_status": "PENDING_REVIEW"
+        }
+    )
+ 
     print("\n=== CYBER TRACE: Evidence Report ===")
-
-    print("Total Incidents:", len(incidents))
+ 
+    print("Report ID:", report_id)
+    print("Generated By:", actor)
+    print("Report Status: PENDING_REVIEW")
+    print("Total Incidents:", len(verified_incidents))
     print("Evidence Integrity:", verified)
-    print("Custody Records:", len(custody))
-
-    for incident in incidents:
-        print(
-            incident["incident_id"],
-            "Evidence Link:",
-            incident["evidence_link_verified"]
-        )
-
+    print("Custody Integrity:", custody_verified)
+    print("Report SHA-256:", report_hash)
+ 
     print("\nReport generated successfully!")
     print("Saved to:", report_path)
-
+ 
     return report
-
-
+ 
+ 
 if __name__ == "__main__":
-    generate_report()
+ 
+    folders = [
+        folder
+        for folder in EVIDENCE_DIR.iterdir()
+        if folder.is_dir()
+        and not folder.name.startswith(".")
+        and (folder / "metadata.json").is_file()
+    ]
+ 
+    if not folders:
+ 
+        print("No evidence found.")
+ 
+    else:
+ 
+        latest = max(
+            folders,
+            key=lambda folder:
+            (folder / "metadata.json").stat().st_mtime
+        )
+ 
+        generate_report(latest.name)
+ 
