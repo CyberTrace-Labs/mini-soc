@@ -1,6 +1,6 @@
 import re
 
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 
 from external_evidence import (
     load_suricata,
@@ -16,6 +16,13 @@ VERIFIED_UFW_CONTEXT = {
         "year": 2026,
         "timezone": timezone.utc
     }
+}
+
+
+# Verified against Wazuh Indexer on 2026-12-21.
+VERIFIED_WAZUH_CONTEXT = {
+    "8bddfdb0db817acfe32d03d30e325263398207a498b4d3116b457feab1b7af49":
+        timezone(timedelta(hours=3))
 }
 
 
@@ -49,10 +56,19 @@ def normalize_timestamp(value, source, evidence_hash=None):
             value
         )
 
-        return datetime.strptime(
+        timestamp = datetime.strptime(
             value,
             "%b %d, %Y @ %H:%M:%S.%f"
-        ).isoformat()
+        )
+
+        context = VERIFIED_WAZUH_CONTEXT.get(evidence_hash)
+
+        if context is None:
+            return timestamp.isoformat()
+
+        return timestamp.replace(
+            tzinfo=context
+        ).astimezone(timezone.utc).isoformat()
 
     raise ValueError("Unsupported source")
 
@@ -108,7 +124,11 @@ def normalize_records(events):
 
         if event["source"] == "wazuh":
 
-            event["timestamp_status"] = "timezone_unconfirmed"
+            event["timestamp_status"] = (
+                "utc"
+                if event.get("evidence_hash") in VERIFIED_WAZUH_CONTEXT
+                else "timezone_unconfirmed"
+            )
 
         elif (
             event["source"] == "ufw"
