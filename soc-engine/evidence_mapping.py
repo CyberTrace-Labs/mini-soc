@@ -1,3 +1,5 @@
+from contextlib import closing
+
 import hashlib
 import json
 import sqlite3
@@ -7,8 +9,12 @@ import pandas as pd
 
 from datetime import datetime, timezone
 
-from forensics_engine import EVIDENCE_DIR
-from forensics_engine import calculate_hash
+from forensics_engine import (
+    EVIDENCE_DIR,
+    calculate_hash,
+    get_evidence_path,
+    verify_evidence_metadata
+)
 
 from log_ingestion import load_logs
 from log_processor import process_logs
@@ -92,10 +98,10 @@ def initialize_mapping_db():
         exist_ok=True
     )
 
-    with sqlite3.connect(
+    with closing(sqlite3.connect(
         MAPPING_DB,
         timeout=30
-    ) as conn:
+    )) as conn, conn:
 
         conn.execute("""
             CREATE TABLE IF NOT EXISTS evidence_links (
@@ -111,6 +117,385 @@ def initialize_mapping_db():
                 )
             )
         """)
+
+
+def initialize_external_mapping_db():
+
+    initialize_mapping_db()
+
+    with closing(sqlite3.connect(
+        MAPPING_DB,
+        timeout=30
+    )) as conn, conn:
+
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS external_event_links (
+                event_id TEXT PRIMARY KEY,
+                evidence_id TEXT NOT NULL,
+                source TEXT NOT NULL,
+                evidence_file TEXT NOT NULL,
+                evidence_hash TEXT NOT NULL,
+                record_number INTEGER NOT NULL
+                    CHECK(record_number > 0),
+                event_payload TEXT NOT NULL,
+                linked_at TEXT NOT NULL
+            )
+        """)
+
+
+
+def verify_external_record(event, metadata):
+    """
+    Verify an external event against the preserved raw evidence.
+    """
+
+    try:
+        from external_normalizer import normalize_evidence_file
+        from log_processor import process_logs
+
+        if not verify_evidence_metadata(metadata):
+            return False
+
+        source = metadata.get("source")
+
+        if source not in {"suricata", "ufw", "wazuh"}:
+            return False
+
+        if event.get("source") != source:
+            return False
+
+        if event.get("evidence_file") != metadata.get("filename"):
+            return False
+
+        if event.get("evidence_hash") != metadata.get("original_hash"):
+            return False
+
+        number = event.get("record_number")
+
+        if isinstance(number, bool):
+            return False
+
+        if not isinstance(number, int) or number < 1:
+            return False
+
+        evidence_path = get_evidence_path(metadata)
+
+        records = normalize_evidence_file(
+            evidence_path,
+            source
+        )
+
+        matches = [
+            record for record in records
+            if record["record_number"] == number
+            and record["event_id"] == event["event_id"]
+            and record["evidence_hash"] == event["evidence_hash"]
+            and record["evidence_file"] == event["evidence_file"]
+        ]
+
+        if len(matches) != 1:
+            return False
+
+        record = matches[0]
+
+        if record.get("timestamp_status") != "utc":
+            return False
+
+        timestamp = pd.Timestamp(record["timestamp"])
+
+        if timestamp.tzinfo is None:
+            return False
+
+        expected = process_logs(
+            pd.DataFrame([
+                {field: record[field] for field in EVENT_FIELDS}
+            ])
+        )
+
+        supplied = process_logs(
+            pd.DataFrame([
+                {field: event[field] for field in EVENT_FIELDS}
+            ])
+        )
+
+        if len(expected) != 1 or len(supplied) != 1:
+            return False
+
+        if normalize_event(expected.iloc[0]) != normalize_event(
+            supplied.iloc[0]
+        ):
+            return False
+
+        return verify_evidence_metadata(metadata)
+
+    except (
+        ImportError,
+        OSError,
+        ValueError,
+        TypeError,
+        KeyError,
+        RuntimeError
+    ):
+        return False
+
+
+def register_external_event(event, metadata):
+
+    if not verify_external_record(event, metadata):
+        raise RuntimeError(
+            "External raw record verification failed."
+        )
+
+
+    if not verify_evidence_metadata(metadata):
+        raise RuntimeError(
+            "External evidence integrity verification failed."
+        )
+
+    folder = EVIDENCE_DIR / metadata["evidence_id"]
+
+    stored_metadata = json.loads(
+        (folder / "metadata.json").read_text(
+            encoding="utf-8"
+        )
+    )
+
+    if stored_metadata != metadata:
+        raise ValueError("Evidence metadata mismatch.")
+
+    if not verify_custody_chain(folder):
+        raise RuntimeError("Invalid chain of custody.")
+
+    source = event["source"]
+    filename = event["evidence_file"]
+    digest = event["evidence_hash"]
+    number = event["record_number"]
+
+    if source not in {"wazuh", "suricata", "ufw"}:
+        raise ValueError("Unsupported external event source.")
+
+    if (
+        isinstance(number, bool)
+        or not isinstance(number, int)
+        or number < 1
+    ):
+        raise ValueError("Invalid evidence record number.")
+
+    if source != metadata.get("source"):
+        raise ValueError("Evidence source mismatch.")
+
+    if filename != metadata.get("filename"):
+        raise ValueError("Evidence filename mismatch.")
+
+    if digest != metadata["original_hash"]:
+        raise ValueError("Evidence hash mismatch.")
+
+    expected_id = hashlib.sha256(
+        f"{source}:{digest}:{number}".encode("utf-8")
+    ).hexdigest()
+
+    if event["event_id"] != expected_id:
+        raise ValueError("External event ID mismatch.")
+
+    payload = json.dumps(
+        normalize_event(event),
+        sort_keys=True,
+        separators=(",", ":")
+    )
+
+    values = (
+        event["event_id"],
+        metadata["evidence_id"],
+        source,
+        filename,
+        digest,
+        number,
+        payload
+    )
+
+    initialize_external_mapping_db()
+
+    with closing(sqlite3.connect(
+        MAPPING_DB,
+        timeout=30
+    )) as conn, conn:
+
+        conn.execute("BEGIN IMMEDIATE")
+
+        existing = conn.execute(
+            """
+            SELECT event_id, evidence_id, source,
+                   evidence_file, evidence_hash,
+                   record_number, event_payload
+            FROM external_event_links
+            WHERE event_id = ?
+            """,
+            (event["event_id"],)
+        ).fetchone()
+
+        if existing is not None:
+
+            if existing != values:
+                raise ValueError(
+                    "Conflicting external evidence mapping."
+                )
+
+            return False
+
+        conn.execute(
+            """
+            INSERT INTO external_event_links (
+                event_id,
+                evidence_id,
+                source,
+                evidence_file,
+                evidence_hash,
+                record_number,
+                event_payload,
+                linked_at
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            values + (
+                datetime.now(timezone.utc).isoformat(),
+            )
+        )
+
+    return True
+
+
+def get_external_event_mapping(event_id):
+
+    initialize_external_mapping_db()
+
+    with closing(sqlite3.connect(
+        MAPPING_DB,
+        timeout=30
+    )) as conn, conn:
+
+        conn.row_factory = sqlite3.Row
+
+        row = conn.execute(
+            """
+            SELECT *
+            FROM external_event_links
+            WHERE event_id = ?
+            """,
+            (event_id,)
+        ).fetchone()
+
+        return dict(row) if row is not None else None
+
+
+
+def verify_external_incident(incident, metadata):
+    """
+    Verify complete incident attribution to one external evidence file.
+    """
+
+    try:
+        if not verify_evidence_metadata(metadata):
+            return False
+
+        folder = EVIDENCE_DIR / metadata["evidence_id"]
+
+        stored_metadata = json.loads(
+            (folder / "metadata.json").read_text(
+                encoding="utf-8"
+            )
+        )
+
+        if stored_metadata != metadata:
+            return False
+
+        if not verify_custody_chain(folder):
+            return False
+
+        timeline = incident.get("timeline", [])
+        evidence_ids = incident.get("evidence_ids", [])
+
+        if not timeline or not evidence_ids:
+            return False
+
+        timeline_ids = [
+            event["event_id"] for event in timeline
+        ]
+
+        if len(timeline_ids) != len(set(timeline_ids)):
+            return False
+
+        if set(timeline_ids) != set(evidence_ids):
+            return False
+
+        for event in timeline:
+
+            mapping = get_external_event_mapping(
+                event["event_id"]
+            )
+
+            if mapping is None:
+                return False
+
+            if mapping["evidence_id"] != metadata["evidence_id"]:
+                return False
+
+            if mapping["source"] != metadata.get("source"):
+                return False
+
+            if mapping["evidence_file"] != metadata.get("filename"):
+                return False
+
+            if mapping["evidence_hash"] != metadata["original_hash"]:
+                return False
+
+            candidate = dict(event)
+
+            candidate["evidence_file"] = mapping["evidence_file"]
+            candidate["evidence_hash"] = mapping["evidence_hash"]
+            candidate["record_number"] = mapping["record_number"]
+
+            if not verify_external_record(candidate, metadata):
+                return False
+
+            from log_processor import process_logs
+
+            processed = process_logs(
+                pd.DataFrame([
+                    {
+                        field: event[field]
+                        for field in EVENT_FIELDS
+                    }
+                ])
+            )
+
+            if len(processed) != 1:
+                return False
+
+            stored_event = json.loads(
+                mapping["event_payload"]
+            )
+
+            stored_event["outcome"] = (
+                stored_event.get("outcome") or "unknown"
+            )
+
+            if normalize_event(processed.iloc[0]) != stored_event:
+                return False
+
+        return (
+            verify_evidence_metadata(metadata)
+            and verify_custody_chain(folder)
+        )
+
+    except (
+        OSError,
+        ValueError,
+        TypeError,
+        KeyError,
+        RuntimeError,
+        sqlite3.Error
+    ):
+        return False
 
 
 def verify_incident_snapshot(incident, snapshot):
@@ -151,43 +536,17 @@ def verify_incident_snapshot(incident, snapshot):
 
 def verify_saved_evidence(metadata):
 
-    try:
-
-        evidence_id = metadata["evidence_id"]
-
-        if str(uuid.UUID(evidence_id)) != evidence_id:
-            return False
-
-        folder = EVIDENCE_DIR / evidence_id
-
-        evidence_path = folder / "security.jsonl"
-
-        if not evidence_path.is_file():
-            return False
-
-        current_hash = calculate_hash(evidence_path)
-
-        return (
-            metadata["integrity_verified"] is True
-            and metadata["algorithm"] == "SHA-256"
-            and evidence_path.stat().st_size
-            == metadata["file_size"]
-            and current_hash == metadata["original_hash"]
-            and current_hash == metadata["evidence_hash"]
-        )
-
-    except (OSError, ValueError, KeyError, TypeError):
-        return False
+    return verify_evidence_metadata(metadata)
 
 
 def get_incident_evidence(incident_id):
 
     initialize_mapping_db()
 
-    with sqlite3.connect(
+    with closing(sqlite3.connect(
         MAPPING_DB,
         timeout=30
-    ) as conn:
+    )) as conn, conn:
 
         conn.row_factory = sqlite3.Row
 
@@ -237,6 +596,71 @@ def has_custody_link(folder, incident):
     )
 
 
+
+def verify_incident_evidence(incident, metadata):
+    """
+    Verify incident evidence using its source-specific format.
+    """
+
+    try:
+
+        if not verify_saved_evidence(metadata):
+            return False
+
+        folder = EVIDENCE_DIR / metadata["evidence_id"]
+
+        stored_metadata = json.loads(
+            (folder / "metadata.json").read_text(
+                encoding="utf-8"
+            )
+        )
+
+        if stored_metadata != metadata:
+            return False
+
+        source = metadata.get(
+            "source", "web_application"
+        )
+
+        if source == "web_application":
+
+            snapshot = get_evidence_path(
+                metadata
+            ).read_bytes()
+
+            digest = hashlib.sha256(
+                snapshot
+            ).hexdigest()
+
+            if (
+                digest != metadata["original_hash"]
+                or digest != metadata["evidence_hash"]
+            ):
+                return False
+
+            return verify_incident_snapshot(
+                incident, snapshot
+            )
+
+        if source in {"suricata", "ufw", "wazuh"}:
+
+            return verify_external_incident(
+                incident, metadata
+            )
+
+        return False
+
+    except (
+        OSError,
+        ValueError,
+        KeyError,
+        TypeError,
+        RuntimeError,
+        sqlite3.Error
+    ):
+        return False
+
+
 def has_verified_mapping(incident):
 
     fingerprint = incident_fingerprint(incident)
@@ -268,30 +692,14 @@ def has_verified_mapping(incident):
             if metadata["evidence_id"] != evidence_id:
                 continue
 
-            if not verify_saved_evidence(metadata):
-                continue
-
-            snapshot = (
-                folder / "security.jsonl"
-            ).read_bytes()
-
-            snapshot_hash = hashlib.sha256(
-                snapshot
-            ).hexdigest()
-
             if (
-                snapshot_hash == metadata["original_hash"]
-                and snapshot_hash == metadata["evidence_hash"]
-                and verify_incident_snapshot(
-                    incident,
-                    snapshot
+                verify_incident_evidence(
+                    incident, metadata
                 )
                 and has_custody_link(
-                    folder,
-                    incident
+                    folder, incident
                 )
             ):
-
                 return True
 
         except (
@@ -299,9 +707,10 @@ def has_verified_mapping(incident):
             ValueError,
             KeyError,
             TypeError,
-            TimeoutError
+            TimeoutError,
+            RuntimeError,
+            sqlite3.Error
         ):
-
             continue
 
     return False
@@ -323,26 +732,8 @@ def link_incident_to_evidence(incident, metadata):
             "Chain of custody verification failed."
         )
 
-    snapshot = (
-        folder / "security.jsonl"
-    ).read_bytes()
-
-    snapshot_hash = hashlib.sha256(
-        snapshot
-    ).hexdigest()
-
-    if (
-        snapshot_hash != metadata["original_hash"]
-        or snapshot_hash != metadata["evidence_hash"]
-    ):
-
-        raise RuntimeError(
-            "Evidence changed during verification."
-        )
-
-    if not verify_incident_snapshot(
-        incident,
-        snapshot
+    if not verify_incident_evidence(
+        incident, metadata
     ):
 
         raise RuntimeError(
@@ -353,10 +744,10 @@ def link_incident_to_evidence(incident, metadata):
 
     initialize_mapping_db()
 
-    with sqlite3.connect(
+    with closing(sqlite3.connect(
         MAPPING_DB,
         timeout=30
-    ) as conn:
+    )) as conn, conn:
 
         conn.execute(
             """
@@ -393,7 +784,7 @@ if __name__ == "__main__":
 
     print("Mapping database initialized successfully.")
 
-    with sqlite3.connect(MAPPING_DB) as conn:
+    with closing(sqlite3.connect(MAPPING_DB)) as conn, conn:
 
         count = conn.execute(
             "SELECT COUNT(*) FROM evidence_links"

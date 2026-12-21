@@ -2,7 +2,11 @@ import json
 import uuid
 import hashlib
 
-from forensics_engine import EVIDENCE_DIR
+from forensics_engine import (
+    EVIDENCE_DIR,
+    get_evidence_path,
+    verify_evidence_metadata
+)
 from soc_auth import get_current_investigator
 
 from chain_of_custody import (
@@ -32,21 +36,35 @@ def manual_verify_evidence(evidence_id):
     if metadata["evidence_id"] != evidence_id:
         raise RuntimeError("Evidence ID mismatch.")
 
-    snapshot = (
-        folder / "security.jsonl"
-    ).read_bytes()
+    evidence_path = get_evidence_path(metadata)
 
-    current_hash = hashlib.sha256(
-        snapshot
-    ).hexdigest()
+    verification_error = None
 
-    evidence_verified = (
-        metadata["algorithm"] == "SHA-256"
-        and metadata["integrity_verified"] is True
-        and len(snapshot) == metadata["file_size"]
-        and current_hash == metadata["original_hash"]
-        and current_hash == metadata["evidence_hash"]
-    )
+    try:
+
+        snapshot = evidence_path.read_bytes()
+
+        current_hash = hashlib.sha256(
+            snapshot
+        ).hexdigest()
+
+        evidence_verified = (
+            verify_evidence_metadata(metadata)
+            and metadata["algorithm"] == "SHA-256"
+            and metadata["integrity_verified"] is True
+            and len(snapshot) == metadata["file_size"]
+            and current_hash == metadata["original_hash"]
+            and current_hash == metadata["evidence_hash"]
+        )
+
+        if not evidence_verified:
+            verification_error = "Evidence integrity mismatch."
+
+    except OSError as error:
+
+        current_hash = None
+        evidence_verified = False
+        verification_error = type(error).__name__
 
     custody_verified = verify_custody_chain(folder)
 
@@ -65,10 +83,17 @@ def manual_verify_evidence(evidence_id):
                 investigator["user_id"]
             ),
             "investigator_role": investigator["role"],
+            "source": metadata.get(
+                "source", "web_application"
+            ),
+            "filename": metadata.get(
+                "filename", "security.jsonl"
+            ),
             "algorithm": "SHA-256",
             "original_hash": metadata["original_hash"],
             "current_hash": current_hash,
             "evidence_integrity_verified": evidence_verified,
+            "verification_error": verification_error,
             "custody_integrity_verified": custody_verified
         }
     )
@@ -76,8 +101,15 @@ def manual_verify_evidence(evidence_id):
     return {
         "evidence_id": evidence_id,
         "investigator": investigator["username"],
+        "source": metadata.get(
+            "source", "web_application"
+        ),
+        "filename": metadata.get(
+            "filename", "security.jsonl"
+        ),
         "current_hash": current_hash,
         "evidence_verified": evidence_verified,
+        "verification_error": verification_error,
         "custody_verified": verify_custody_chain(folder),
         "audit_record": record
     }
@@ -215,9 +247,12 @@ def review_report(
             )
         )
 
-        snapshot = (
-            folder / "security.jsonl"
-        ).read_bytes()
+        if metadata["evidence_id"] != evidence_id:
+            raise RuntimeError("Evidence ID mismatch.")
+
+        evidence_path = get_evidence_path(metadata)
+
+        snapshot = evidence_path.read_bytes()
 
         current_hash = hashlib.sha256(
             snapshot
@@ -225,6 +260,7 @@ def review_report(
 
         if not (
             metadata["evidence_id"] == evidence_id
+            and verify_evidence_metadata(metadata)
             and metadata["algorithm"] == "SHA-256"
             and metadata["integrity_verified"] is True
             and len(snapshot) == metadata["file_size"]
@@ -233,6 +269,30 @@ def review_report(
             and current_hash == report["evidence"]["evidence_hash"]
         ):
             raise RuntimeError("Evidence integrity failed.")
+
+        report_evidence = report["evidence"]
+
+        for field, default in (
+            ("source", "web_application"),
+            ("filename", "security.jsonl")
+        ):
+
+            if metadata.get(field, default) != (
+                report_evidence.get(field, default)
+            ):
+                raise RuntimeError(
+                    "Report evidence attribution mismatch."
+                )
+
+        if (
+            report_evidence["original_hash"]
+            != metadata["original_hash"]
+            or report_evidence["file_size"]
+            != metadata["file_size"]
+        ):
+            raise RuntimeError(
+                "Report evidence metadata mismatch."
+            )
 
         current_review = _review_from_records(
             records,
@@ -260,6 +320,13 @@ def review_report(
                 "report_hash": report_hash,
                 "decision": decision,
                 "reason": reason,
+                "evidence_source": metadata.get(
+                    "source", "web_application"
+                ),
+                "evidence_filename": metadata.get(
+                    "filename", "security.jsonl"
+                ),
+                "evidence_hash": current_hash,
                 "investigator_id": str(
                     investigator["user_id"]
                 ),

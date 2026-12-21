@@ -7,8 +7,10 @@ import os
 from datetime import datetime, timezone
 from filelock import FileLock
 
-from forensics_engine import EVIDENCE_DIR
-from evidence_verifier import verify_evidence
+from forensics_engine import (
+    EVIDENCE_DIR,
+    verify_evidence_metadata
+)
 
 
 SYSTEM_ACTOR = "SYSTEM_SOC_WORKER"
@@ -226,6 +228,17 @@ def initialize_custody(metadata):
 
     with custody_lock(folder):
 
+        stored_metadata = json.loads(
+            (folder / "metadata.json").read_text(
+                encoding="utf-8"
+            )
+        )
+
+        if stored_metadata != metadata:
+            raise ValueError(
+                "Evidence metadata mismatch."
+            )
+
         records = _load_custody_unlocked(folder)
 
         if records and not _verify_records(
@@ -247,6 +260,12 @@ def initialize_custody(metadata):
                 "EVIDENCE_COLLECTED",
                 {
                     "collected_at": metadata["collected_at"],
+                    "source": metadata.get(
+                        "source", "web_application"
+                    ),
+                    "filename": metadata.get(
+                        "filename", "security.jsonl"
+                    ),
                     "original_source": metadata["original_source"],
                     "original_hash": metadata["original_hash"],
                     "file_size": metadata["file_size"],
@@ -254,14 +273,8 @@ def initialize_custody(metadata):
                 }
             )
 
-        verified = (
-            metadata["integrity_verified"] is True
-            and metadata["original_hash"]
-            == metadata["evidence_hash"]
-            and verify_evidence(
-                folder / "security.jsonl",
-                metadata["evidence_hash"]
-            )
+        verified = verify_evidence_metadata(
+            metadata
         )
 
         records = _load_custody_unlocked(folder)
