@@ -791,3 +791,665 @@ if __name__ == "__main__":
         ).fetchone()[0]
 
     print("Total Evidence Links:", count)
+
+
+
+def verify_incident_evidence_set(incident, evidence_set):
+    """
+    Verify complete incident attribution across multiple
+    external evidence files without modifying stored data.
+    """
+
+    try:
+        timeline = incident.get("timeline", [])
+        event_ids = incident.get("evidence_ids", [])
+
+        if not timeline or not event_ids or not evidence_set:
+            return False
+
+        timeline_ids = [
+            event["event_id"] for event in timeline
+        ]
+
+        if len(timeline_ids) != len(set(timeline_ids)):
+            return False
+
+        if len(event_ids) != len(set(event_ids)):
+            return False
+
+        if set(timeline_ids) != set(event_ids):
+            return False
+
+        metadata_by_id = {}
+
+        for metadata in evidence_set:
+
+            evidence_id = metadata["evidence_id"]
+
+            if str(uuid.UUID(evidence_id)) != evidence_id:
+                return False
+
+            if evidence_id in metadata_by_id:
+                return False
+
+            if metadata.get("source") not in {
+                "suricata", "ufw", "wazuh"
+            }:
+                return False
+
+            if not verify_saved_evidence(metadata):
+                return False
+
+            folder = EVIDENCE_DIR / evidence_id
+
+            stored_metadata = json.loads(
+                (folder / "metadata.json").read_text(
+                    encoding="utf-8"
+                )
+            )
+
+            if stored_metadata != metadata:
+                return False
+
+            if not verify_custody_chain(folder):
+                return False
+
+            metadata_by_id[evidence_id] = metadata
+
+        grouped_events = {
+            evidence_id: []
+            for evidence_id in metadata_by_id
+        }
+
+        for event in timeline:
+
+            mapping = get_external_event_mapping(
+                event["event_id"]
+            )
+
+            if mapping is None:
+                return False
+
+            evidence_id = mapping["evidence_id"]
+
+            if evidence_id not in metadata_by_id:
+                return False
+
+            grouped_events[evidence_id].append(event)
+
+        for evidence_id, events in grouped_events.items():
+
+            if not events:
+                return False
+
+            subset = dict(incident)
+
+            subset["timeline"] = events
+
+            subset["evidence_ids"] = [
+                event["event_id"]
+                for event in events
+            ]
+
+            if not verify_external_incident(
+                subset,
+                metadata_by_id[evidence_id]
+            ):
+                return False
+
+        return all(
+            verify_saved_evidence(metadata)
+            and verify_custody_chain(
+                EVIDENCE_DIR / evidence_id
+            )
+            for evidence_id, metadata
+            in metadata_by_id.items()
+        )
+
+    except (
+        OSError,
+        ValueError,
+        TypeError,
+        KeyError,
+        RuntimeError,
+        TimeoutError,
+        sqlite3.Error
+    ):
+        return False
+
+
+
+def resolve_external_evidence_set(incident):
+    """
+    Resolve evidence automatically from registered event mappings.
+    """
+
+    metadata_by_id = {}
+
+    for event in incident.get("timeline", []):
+
+        mapping = get_external_event_mapping(
+            event["event_id"]
+        )
+
+        if mapping is None:
+            raise RuntimeError(
+                "Missing external event attribution."
+            )
+
+        evidence_id = mapping["evidence_id"]
+
+        if str(uuid.UUID(evidence_id)) != evidence_id:
+            raise ValueError("Invalid evidence ID.")
+
+        if evidence_id not in metadata_by_id:
+
+            folder = EVIDENCE_DIR / evidence_id
+
+            metadata = json.loads(
+                (folder / "metadata.json").read_text(
+                    encoding="utf-8"
+                )
+            )
+
+            if metadata["evidence_id"] != evidence_id:
+                raise ValueError("Evidence ID mismatch.")
+
+            metadata_by_id[evidence_id] = metadata
+
+    return [
+        metadata_by_id[evidence_id]
+        for evidence_id in sorted(metadata_by_id)
+    ]
+
+
+def build_evidence_set_details(incident, evidence_set):
+    """
+    Build a deterministic attribution manifest.
+    """
+
+    grouped = {
+        metadata["evidence_id"]: []
+        for metadata in evidence_set
+    }
+
+    for event in incident["timeline"]:
+
+        mapping = get_external_event_mapping(
+            event["event_id"]
+        )
+
+        if mapping is None:
+            raise RuntimeError("Missing event attribution.")
+
+        grouped[mapping["evidence_id"]].append({
+            "event_id": mapping["event_id"],
+            "record_number": mapping["record_number"]
+        })
+
+    manifest = []
+
+    for metadata in sorted(
+        evidence_set,
+        key=lambda item: item["evidence_id"]
+    ):
+
+        evidence_id = metadata["evidence_id"]
+
+        manifest.append({
+            "evidence_id": evidence_id,
+            "source": metadata["source"],
+            "evidence_file": metadata["filename"],
+            "evidence_hash": metadata["original_hash"],
+            "events": sorted(
+                grouped[evidence_id],
+                key=lambda item: item["event_id"]
+            )
+        })
+
+    serialized = json.dumps(
+        manifest,
+        sort_keys=True,
+        separators=(",", ":")
+    )
+
+    set_hash = hashlib.sha256(
+        serialized.encode("utf-8")
+    ).hexdigest()
+
+    return manifest, set_hash
+
+
+def has_verified_evidence_set(incident):
+    """
+    Verify complete attribution, database links and custody.
+    """
+
+    try:
+
+        evidence_set = resolve_external_evidence_set(
+            incident
+        )
+
+        if not verify_incident_evidence_set(
+            incident, evidence_set
+        ):
+            return False
+
+        fingerprint = incident_fingerprint(incident)
+
+        manifest, set_hash = build_evidence_set_details(
+            incident, evidence_set
+        )
+
+        expected_ids = {
+            item["evidence_id"]
+            for item in manifest
+        }
+
+        linked_ids = {
+            link["evidence_id"]
+            for link in get_incident_evidence(
+                incident["incident_id"]
+            )
+            if link["fingerprint"] == fingerprint
+        }
+
+        if linked_ids != expected_ids:
+            return False
+
+        for item in manifest:
+
+            folder = EVIDENCE_DIR / item["evidence_id"]
+
+            if not verify_custody_chain(folder):
+                return False
+
+            expected_details = {
+                "incident_id": incident["incident_id"],
+                "fingerprint": fingerprint,
+                "evidence_set_hash": set_hash,
+                "evidence_ids": sorted(expected_ids),
+                "evidence_link_verified": True,
+                "attribution": item
+            }
+
+            if not any(
+                record["action"] == "INCIDENT_EVIDENCE_SET_LINKED"
+                and record["details"] == expected_details
+                for record in load_custody(folder)
+            ):
+                return False
+
+        return verify_incident_evidence_set(
+            incident, evidence_set
+        )
+
+    except (
+        OSError,
+        ValueError,
+        TypeError,
+        KeyError,
+        RuntimeError,
+        TimeoutError,
+        sqlite3.Error
+    ):
+        return False
+
+
+def link_incident_to_evidence_set(
+    incident,
+    actor="SYSTEM_SOC_WORKER"
+):
+    """
+    Automatically link registered external evidence files.
+
+    Partial operations are not considered verified.
+    Retrying can complete missing custody records.
+    """
+
+    from chain_of_custody import (
+        custody_lock,
+        _load_custody_unlocked,
+        _verify_records,
+        _record_custody_unlocked
+    )
+
+    if not isinstance(actor, str) or not actor.strip():
+        raise ValueError("Invalid custody actor.")
+
+    evidence_set = resolve_external_evidence_set(
+        incident
+    )
+
+    if not verify_incident_evidence_set(
+        incident, evidence_set
+    ):
+        raise RuntimeError(
+            "Complete evidence verification failed."
+        )
+
+    fingerprint = incident_fingerprint(incident)
+
+    manifest, set_hash = build_evidence_set_details(
+        incident, evidence_set
+    )
+
+    evidence_ids = sorted(
+        item["evidence_id"]
+        for item in manifest
+    )
+
+    initialize_mapping_db()
+
+    with closing(sqlite3.connect(
+        MAPPING_DB,
+        timeout=30
+    )) as conn, conn:
+
+        conn.execute("BEGIN IMMEDIATE")
+
+        existing_ids = {
+            row[0]
+            for row in conn.execute(
+                """
+                SELECT evidence_id
+                FROM evidence_links
+                WHERE incident_id = ?
+                AND fingerprint = ?
+                """,
+                (
+                    incident["incident_id"],
+                    fingerprint
+                )
+            ).fetchall()
+        }
+
+        if not existing_ids.issubset(set(evidence_ids)):
+            raise RuntimeError(
+                "Conflicting incident evidence links."
+            )
+
+        linked_at = datetime.now(
+            timezone.utc
+        ).isoformat()
+
+        conn.executemany(
+            """
+            INSERT INTO evidence_links (
+                incident_id,
+                evidence_id,
+                fingerprint,
+                linked_at
+            )
+            VALUES (?, ?, ?, ?)
+            ON CONFLICT DO NOTHING
+            """,
+            [
+                (
+                    incident["incident_id"],
+                    evidence_id,
+                    fingerprint,
+                    linked_at
+                )
+                for evidence_id in evidence_ids
+            ]
+        )
+
+    for item in manifest:
+
+        folder = EVIDENCE_DIR / item["evidence_id"]
+
+        details = {
+            "incident_id": incident["incident_id"],
+            "fingerprint": fingerprint,
+            "evidence_set_hash": set_hash,
+            "evidence_ids": evidence_ids,
+            "evidence_link_verified": True,
+            "attribution": item
+        }
+
+        with custody_lock(folder):
+
+            records = _load_custody_unlocked(folder)
+
+            if not _verify_records(folder, records):
+                raise RuntimeError(
+                    "Invalid evidence custody chain."
+                )
+
+            already_linked = any(
+                record["action"]
+                == "INCIDENT_EVIDENCE_SET_LINKED"
+                and record["details"] == details
+                for record in records
+            )
+
+            if not already_linked:
+
+                _record_custody_unlocked(
+                    folder,
+                    actor,
+                    "INCIDENT_EVIDENCE_SET_LINKED",
+                    details
+                )
+
+    if not has_verified_evidence_set(incident):
+        raise RuntimeError(
+            "Evidence set linking is incomplete."
+        )
+
+    return {
+        "incident_id": incident["incident_id"],
+        "fingerprint": fingerprint,
+        "evidence_ids": evidence_ids,
+        "evidence_count": len(evidence_ids),
+        "evidence_set_hash": set_hash,
+        "evidence_link_verified": True,
+        "attribution": manifest
+    }
+
+
+
+def verify_report_evidence_set(report):
+    """
+    Verify all evidence referenced by a multi-file report.
+    Legacy reports retain their existing verification path.
+    """
+
+    try:
+
+        if report.get("evidence_scope") != "MULTI_FILE":
+
+            return not any(
+                field in report
+                for field in (
+                    "evidence_set",
+                    "evidence_set_hash"
+                )
+            )
+
+        evidence_set = report["evidence_set"]
+        incidents = report["incidents"]
+
+        if not isinstance(evidence_set, list):
+            return False
+
+        if len(evidence_set) < 2:
+            return False
+
+        if not isinstance(incidents, list):
+            return False
+
+        if len(incidents) != 1:
+            return False
+
+        if report["total_incidents"] != len(incidents):
+            return False
+
+        incident = incidents[0]
+
+        if report["integrity_verified"] is not True:
+            return False
+
+        if report["custody_integrity_verified"] is not True:
+            return False
+
+        if not verify_incident_evidence_set(
+            incident, evidence_set
+        ):
+            return False
+
+        if not has_verified_evidence_set(incident):
+            return False
+
+        manifest, set_hash = build_evidence_set_details(
+            incident, evidence_set
+        )
+
+        if report["evidence_set_hash"] != set_hash:
+            return False
+
+        if incident["evidence_set_hash"] != set_hash:
+            return False
+
+        if incident["fingerprint"] != (
+            incident_fingerprint(incident)
+        ):
+            return False
+
+        if incident["evidence_link_verified"] is not True:
+            return False
+
+        if incident["event_attribution"] != manifest:
+            return False
+
+        expected_ids = sorted(
+            item["evidence_id"]
+            for item in manifest
+        )
+
+        if incident["evidence_file_ids"] != expected_ids:
+            return False
+
+        primary = report["evidence"]
+
+        if primary["evidence_id"] != expected_ids[0]:
+            return False
+
+        if primary not in evidence_set:
+            return False
+
+        if report["evidence_sha256"] != (
+            primary["original_hash"]
+        ):
+            return False
+
+        if report["evidence_source"] != primary["source"]:
+            return False
+
+        if report["evidence_filename"] != primary["filename"]:
+            return False
+
+        if report["evidence_size_bytes"] != primary["file_size"]:
+            return False
+
+        if report["hash_algorithm"] != "SHA-256":
+            return False
+
+        return True
+
+    except (
+        OSError,
+        ValueError,
+        TypeError,
+        KeyError,
+        RuntimeError,
+        TimeoutError,
+        AttributeError,
+        sqlite3.Error
+    ):
+        return False
+
+
+
+def verify_multi_file_report_registration(
+    report,
+    report_hash,
+    primary_records=None
+):
+    """
+    Verify report attribution and custody registration
+    across every referenced evidence file.
+    """
+
+    try:
+
+        if report.get("evidence_scope") != "MULTI_FILE":
+            return verify_report_evidence_set(report)
+
+        if not verify_report_evidence_set(report):
+            return False
+
+        evidence_ids = sorted(
+            metadata["evidence_id"]
+            for metadata in report["evidence_set"]
+        )
+
+        primary_id = report["evidence"]["evidence_id"]
+
+        expected = {
+            "report_id": report["report_id"],
+            "report_hash": report_hash,
+            "algorithm": "SHA-256",
+            "evidence_scope": "MULTI_FILE",
+            "evidence_set_hash": report["evidence_set_hash"],
+            "evidence_ids": evidence_ids,
+            "primary_evidence_id": primary_id,
+            "total_incidents": 1,
+            "report_status": "PENDING_REVIEW"
+        }
+
+        for evidence_id in evidence_ids:
+
+            folder = EVIDENCE_DIR / evidence_id
+
+            action = (
+                "REPORT_GENERATED"
+                if evidence_id == primary_id
+                else "REPORT_EVIDENCE_REFERENCED"
+            )
+
+            if (
+                evidence_id == primary_id
+                and primary_records is not None
+            ):
+                records = primary_records
+
+            else:
+
+                if not verify_custody_chain(folder):
+                    return False
+
+                records = load_custody(folder)
+
+            if not any(
+                record["action"] == action
+                and record["details"] == expected
+                for record in records
+            ):
+                return False
+
+        return True
+
+    except (
+        OSError,
+        ValueError,
+        TypeError,
+        KeyError,
+        RuntimeError,
+        TimeoutError,
+        AttributeError,
+        sqlite3.Error
+    ):
+        return False

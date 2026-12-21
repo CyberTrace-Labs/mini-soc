@@ -210,6 +210,25 @@ def review_report(
 
     report_path = folder / f"report_{report_id}.json"
 
+    from evidence_mapping import (
+        verify_multi_file_report_registration
+    )
+
+    initial_bytes = report_path.read_bytes()
+    initial_report = json.loads(initial_bytes)
+
+    initial_hash = hashlib.sha256(
+        initial_bytes
+    ).hexdigest()
+
+    if not verify_multi_file_report_registration(
+        initial_report,
+        initial_hash
+    ):
+        raise RuntimeError(
+            "Complete report evidence verification failed."
+        )
+
     with custody_lock(folder):
 
         records = _load_custody_unlocked(folder)
@@ -218,6 +237,11 @@ def review_report(
             raise RuntimeError("Invalid custody chain.")
 
         report_bytes = report_path.read_bytes()
+
+        if report_bytes != initial_bytes:
+            raise RuntimeError(
+                "Report changed during review."
+            )
 
         report = json.loads(report_bytes)
 

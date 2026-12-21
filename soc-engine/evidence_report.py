@@ -298,6 +298,225 @@ def generate_report(
     return report
 
 
+
+def generate_multi_file_report(
+    incident,
+    actor=SYSTEM_ACTOR
+):
+    """
+    Generate a verified forensic report for one incident
+    attributed to multiple external evidence files.
+    """
+
+    from evidence_mapping import (
+        resolve_external_evidence_set,
+        verify_incident_evidence_set,
+        has_verified_evidence_set,
+        build_evidence_set_details,
+        verify_report_evidence_set
+    )
+
+    if not isinstance(actor, str) or not actor.strip():
+        raise ValueError("Invalid report actor.")
+
+    evidence_set = resolve_external_evidence_set(
+        incident
+    )
+
+    if len(evidence_set) < 2:
+        raise ValueError(
+            "Multi-file report requires multiple evidence files."
+        )
+
+    if not verify_incident_evidence_set(
+        incident, evidence_set
+    ):
+        raise RuntimeError(
+            "Complete evidence verification failed."
+        )
+
+    if not has_verified_evidence_set(incident):
+        raise RuntimeError(
+            "Incident evidence set is not fully linked."
+        )
+
+    manifest, set_hash = build_evidence_set_details(
+        incident, evidence_set
+    )
+
+    evidence_set = sorted(
+        evidence_set,
+        key=lambda item: item["evidence_id"]
+    )
+
+    primary = evidence_set[0]
+
+    evidence_ids = [
+        metadata["evidence_id"]
+        for metadata in evidence_set
+    ]
+
+    custody_by_evidence = {}
+
+    for metadata in evidence_set:
+
+        evidence_id = metadata["evidence_id"]
+        folder = EVIDENCE_DIR / evidence_id
+
+        if not verify_evidence_metadata(metadata):
+            raise RuntimeError(
+                "Evidence integrity verification failed."
+            )
+
+        if not verify_custody_chain(folder):
+            raise RuntimeError(
+                "Evidence custody verification failed."
+            )
+
+        custody_by_evidence[evidence_id] = (
+            load_custody(folder)
+        )
+
+    report_incident = dict(incident)
+
+    report_incident.update({
+        "fingerprint": incident_fingerprint(incident),
+        "evidence_id": primary["evidence_id"],
+        "evidence_file_ids": evidence_ids,
+        "evidence_link_verified": True,
+        "evidence_set_hash": set_hash,
+        "event_attribution": manifest
+    })
+
+    report_id = str(uuid.uuid4())
+
+    report = {
+        "report_id": report_id,
+        "project": "CYBER TRACE",
+        "report_type": "FORENSIC_INVESTIGATION",
+        "evidence_scope": "MULTI_FILE",
+        "generated_at": datetime.now(
+            timezone.utc
+        ).isoformat(),
+        "generated_by": actor,
+        "report_status": "PENDING_REVIEW",
+        "total_incidents": 1,
+        "integrity_verified": True,
+        "custody_integrity_verified": True,
+        "evidence": primary,
+        "evidence_source": primary["source"],
+        "evidence_filename": primary["filename"],
+        "evidence_sha256": primary["original_hash"],
+        "evidence_size_bytes": primary["file_size"],
+        "hash_algorithm": "SHA-256",
+        "evidence_set": evidence_set,
+        "evidence_set_hash": set_hash,
+        "chain_of_custody": custody_by_evidence[
+            primary["evidence_id"]
+        ],
+        "custody_by_evidence": custody_by_evidence,
+        "incidents": [report_incident]
+    }
+
+    if not verify_report_evidence_set(report):
+        raise RuntimeError(
+            "Multi-file report verification failed."
+        )
+
+    report_bytes = json.dumps(
+        report,
+        indent=4,
+        ensure_ascii=False
+    ).encode("utf-8")
+
+    report_hash = hashlib.sha256(
+        report_bytes
+    ).hexdigest()
+
+    primary_folder = (
+        EVIDENCE_DIR / primary["evidence_id"]
+    )
+
+    report_path = (
+        primary_folder / f"report_{report_id}.json"
+    )
+
+    temporary_path = (
+        primary_folder
+        / f".pending-report_{report_id}.tmp"
+    )
+
+    try:
+
+        with temporary_path.open("xb") as file:
+
+            file.write(report_bytes)
+            file.flush()
+            os.fsync(file.fileno())
+
+        temporary_path.rename(report_path)
+
+    except Exception:
+
+        temporary_path.unlink(missing_ok=True)
+        raise
+
+    details = {
+        "report_id": report_id,
+        "report_hash": report_hash,
+        "algorithm": "SHA-256",
+        "evidence_scope": "MULTI_FILE",
+        "evidence_set_hash": set_hash,
+        "evidence_ids": evidence_ids,
+        "primary_evidence_id": primary["evidence_id"],
+        "total_incidents": 1,
+        "report_status": "PENDING_REVIEW"
+    }
+
+    try:
+
+        for evidence_id in evidence_ids:
+
+            if evidence_id == primary["evidence_id"]:
+                continue
+
+            record_custody(
+                EVIDENCE_DIR / evidence_id,
+                actor,
+                "REPORT_EVIDENCE_REFERENCED",
+                details
+            )
+
+        if not verify_report_evidence_set(report):
+            raise RuntimeError(
+                "Evidence changed during report generation."
+            )
+
+        record_custody(
+            primary_folder,
+            actor,
+            "REPORT_GENERATED",
+            details
+        )
+
+    except Exception as error:
+
+        raise RuntimeError(
+            "Report saved but custody registration failed. "
+            "Report requires forensic recovery."
+        ) from error
+
+    print("\n=== CYBER TRACE: Multi-file Report ===")
+    print("Report ID:", report_id)
+    print("Evidence Files:", len(evidence_set))
+    print("Evidence Set SHA-256:", set_hash)
+    print("Report SHA-256:", report_hash)
+    print("Report Status: PENDING_REVIEW")
+    print("Saved to:", report_path)
+
+    return report
+
+
 if __name__ == "__main__":
 
     folders = [
