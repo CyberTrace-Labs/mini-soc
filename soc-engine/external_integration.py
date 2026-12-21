@@ -8,6 +8,12 @@ from acquisition_verifier import (
 )
 from log_processor import process_logs
 from event_storage import store_events
+from forensics_engine import collect_evidence
+from chain_of_custody import initialize_custody
+from evidence_mapping import (
+    register_external_event,
+    verify_external_record
+)
 
 
 def load_verified_external_events():
@@ -66,7 +72,40 @@ def integrate_external_events():
             "External event count mismatch."
         )
 
+    evidence_metadata = {}
+
+    for source in ("suricata", "ufw", "wazuh"):
+        filename = ACQUISITION_RECORDS[source][0]
+        path = RAW_DIR / filename
+        expected_hash = verify_acquisition(source)
+
+        metadata = collect_evidence(
+            source=source,
+            source_path=path,
+            expected_hash=expected_hash
+        )
+
+        initialize_custody(metadata)
+        evidence_metadata[source] = metadata
+
+    for event in events:
+        metadata = evidence_metadata[event["source"]]
+
+        if not verify_external_record(event, metadata):
+            raise RuntimeError(
+                "External evidence verification failed."
+            )
+
     store_events(clean_events)
+
+    for event in events:
+        register_external_event(
+            event,
+            evidence_metadata[event["source"]]
+        )
+
+    print("Registered External Events:", len(events))
+    print("Registered Evidence Files:", len(evidence_metadata))
 
     print("\nExternal Integration: SUCCESS")
     print("Integrated Events:", len(clean_events))
