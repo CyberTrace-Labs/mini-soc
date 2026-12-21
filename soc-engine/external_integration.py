@@ -13,7 +13,7 @@ def integrate_external_events():
     df["source_ip"] = (
         df["source_ip"]
         .replace("", pd.NA)
-        .fillna("unknown")
+
     )
 
     clean_events = process_logs(df)
