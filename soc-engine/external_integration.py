@@ -16,7 +16,8 @@ from evidence_mapping import (
     link_incident_to_evidence_set,
     has_verified_evidence_set
 )
-from correlation_engine import correlate_alerts
+from risk_engine import score_incidents
+from soc_worker import ensure_external_reports
 
 
 def load_verified_external_events():
@@ -107,7 +108,7 @@ def integrate_external_events():
             evidence_metadata[event["source"]]
         )
 
-    incidents = correlate_alerts()
+    incidents = score_incidents()
     imported_ids = {event["event_id"] for event in events}
     linked_ids = set()
     linked_count = 0
@@ -133,6 +134,8 @@ def integrate_external_events():
         raise RuntimeError(
             "Incomplete external incident evidence coverage."
         )
+
+    ensure_external_reports(incidents)
 
     print("Verified Linked Incidents:", linked_count)
     print("Verified Linked Events:", len(linked_ids))

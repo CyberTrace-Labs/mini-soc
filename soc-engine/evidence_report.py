@@ -125,6 +125,20 @@ def generate_report(
             incident
         )
 
+        if not custody_link and evidence_source != "web_application":
+            from evidence_mapping import (
+                resolve_external_evidence_set,
+                has_verified_evidence_set
+            )
+
+            evidence_set = resolve_external_evidence_set(incident)
+
+            custody_link = (
+                len(evidence_set) == 1
+                and evidence_set[0]["evidence_id"] == evidence_id
+                and has_verified_evidence_set(incident)
+            )
+
         if not custody_link:
             continue
 

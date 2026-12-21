@@ -38,7 +38,12 @@ from evidence_mapping import (
     has_custody_link
 )
 
-from evidence_report import generate_report
+from evidence_report import generate_report, generate_multi_file_report
+from evidence_mapping import (
+    resolve_external_evidence_set,
+    has_verified_evidence_set,
+    verify_multi_file_report_registration
+)
 
 
 CHECK_INTERVAL = 5
@@ -373,6 +378,83 @@ def process_incident_evidence(incidents, snapshot):
     return linked_count
 
 
+def ensure_external_reports(incidents):
+
+    generated = 0
+
+    for incident in incidents:
+
+        if not has_verified_evidence_set(incident):
+            continue
+
+        evidence_set = resolve_external_evidence_set(incident)
+        fingerprint = incident_fingerprint(incident)
+        primary = min(
+            evidence_set,
+            key=lambda item: item["evidence_id"]
+        )
+
+        folder = EVIDENCE_DIR / primary["evidence_id"]
+        existing = False
+
+        for path in folder.glob("report_*.json"):
+            try:
+                data = path.read_bytes()
+                report = json.loads(data)
+                digest = hashlib.sha256(data).hexdigest()
+
+                if report["evidence"]["evidence_id"] != primary["evidence_id"]:
+                    continue
+
+                if path.name != f"report_{report['report_id']}.json":
+                    continue
+
+                if not any(
+                    item["fingerprint"] == fingerprint
+                    for item in report["incidents"]
+                ):
+                    continue
+
+                if not verify_custody_chain(folder):
+                    continue
+
+                if not any(
+                    record["action"] == "REPORT_GENERATED"
+                    and record["details"].get("report_id") == report["report_id"]
+                    and record["details"].get("report_hash") == digest
+                    for record in load_custody(folder)
+                ):
+                    continue
+
+                if not verify_multi_file_report_registration(report, digest):
+                    continue
+
+                if len(evidence_set) > 1 and report.get("evidence_scope") != "MULTI_FILE":
+                    continue
+
+                existing = True
+                break
+
+            except (OSError, ValueError, KeyError, TypeError, RuntimeError):
+                continue
+
+        if existing:
+            continue
+
+        if len(evidence_set) == 1:
+            generate_report(
+                primary["evidence_id"],
+                incidents=[incident]
+            )
+        else:
+            generate_multi_file_report(incident)
+
+        generated += 1
+
+    print("New External Reports:", generated)
+    return generated
+
+
 def run_pipeline():
 
     before = file_signature()
@@ -438,6 +520,8 @@ def run_pipeline():
                     folder.name,
                     incidents
                 )
+
+    ensure_external_reports(incidents)
 
     print("\nPipeline completed successfully!")
 
