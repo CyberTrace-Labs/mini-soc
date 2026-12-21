@@ -198,6 +198,18 @@ def verify_saved_report(folder, report_path):
         == f"report_{report['report_id']}.json"
     )
 
+    from evidence_mapping import (
+        verify_multi_file_report_registration
+    )
+
+    verified = (
+        verified
+        and verify_multi_file_report_registration(
+            report,
+            report_hash
+        )
+    )
+
     return report, report_bytes, report_hash, verified
 
 
@@ -741,6 +753,54 @@ with incident_tab:
                 incident
             )
 
+            from evidence_mapping import (
+                resolve_external_evidence_set,
+                has_verified_evidence_set,
+                build_evidence_set_details
+            )
+
+            evidence_set = []
+            verified_evidence_set = False
+
+            external_incident = any(
+                event.get("source") in {
+                    "suricata", "ufw", "wazuh"
+                }
+                for event in incident["timeline"]
+            )
+
+            if external_incident:
+
+                try:
+
+                    evidence_set = (
+                        resolve_external_evidence_set(
+                            incident
+                        )
+                    )
+
+                    verified_evidence_set = (
+                        has_verified_evidence_set(
+                            incident
+                        )
+                    )
+
+                except Exception:
+
+                    verified_evidence_set = False
+
+            requires_complete_set = (
+                external_incident
+                and (
+                    len(evidence_set) != 1
+                    or len({
+                        link["evidence_id"]
+                        for link in links
+                        if link["fingerprint"] == fingerprint
+                    }) > 1
+                )
+            )
+
             for link in links:
 
                 verified = False
@@ -768,13 +828,19 @@ with incident_tab:
                         current_version
                         and integrity
                         and custody_valid
-                        and has_custody_link(
-                            folder,
-                            incident
-                        )
-                        and verify_incident_evidence(
-                            incident,
-                            metadata
+                        and (
+                            (
+                                not requires_complete_set
+                                and has_custody_link(
+                                    folder,
+                                    incident
+                                )
+                                and verify_incident_evidence(
+                                    incident,
+                                    metadata
+                                )
+                            )
+                            or verified_evidence_set
                         )
                     )
 
@@ -801,6 +867,85 @@ with incident_tab:
                 pd.DataFrame(link_results),
                 hide_index=True
             )
+
+            if external_incident:
+
+                st.metric(
+                    "Resolved Evidence Files",
+                    len(evidence_set)
+                )
+
+                if verified_evidence_set:
+
+                    st.success(
+                        "COMPLETE EVIDENCE SET VERIFIED"
+                    )
+
+                    manifest, set_hash = (
+                        build_evidence_set_details(
+                            incident,
+                            evidence_set
+                        )
+                    )
+
+                    st.caption("Evidence Set SHA-256")
+                    st.code(set_hash)
+
+                    with st.expander(
+                        "Evidence Files and Event Attribution"
+                    ):
+
+                        st.dataframe(
+                            pd.DataFrame([
+                                {
+                                    "Evidence ID":
+                                        item["evidence_id"],
+                                    "Source":
+                                        item["source"],
+                                    "Filename":
+                                        item["filename"],
+                                    "SHA-256":
+                                        item["original_hash"],
+                                    "Size (Bytes)":
+                                        item["file_size"]
+                                }
+                                for item in evidence_set
+                            ]),
+                            hide_index=True
+                        )
+
+                        st.dataframe(
+                            pd.DataFrame([
+                                {
+                                    "Event ID":
+                                        event["event_id"],
+                                    "Source":
+                                        item["source"],
+                                    "Evidence File":
+                                        item["evidence_file"],
+                                    "Record Number":
+                                        event["record_number"],
+                                    "Evidence ID":
+                                        item["evidence_id"]
+                                }
+                                for item in manifest
+                                for event in item["events"]
+                            ]),
+                            hide_index=True
+                        )
+
+                elif requires_complete_set:
+
+                    st.error(
+                        "COMPLETE EVIDENCE SET NOT VERIFIED"
+                    )
+
+                else:
+
+                    st.info(
+                        "Single-file evidence uses "
+                        "the legacy verification path."
+                    )
 
         else:
 
@@ -1320,6 +1465,70 @@ with report_tab:
                 st.caption("Report SHA-256")
 
                 st.code(report_hash)
+
+                if report.get("evidence_scope") == "MULTI_FILE":
+
+                    st.subheader("Verified Evidence Set")
+
+                    st.metric(
+                        "Evidence Files",
+                        len(report["evidence_set"])
+                    )
+
+                    st.caption("Evidence Set SHA-256")
+                    st.code(report["evidence_set_hash"])
+
+                    st.dataframe(
+                        pd.DataFrame([
+                            {
+                                "Evidence ID":
+                                    item["evidence_id"],
+                                "Source":
+                                    item["source"],
+                                "Filename":
+                                    item["filename"],
+                                "SHA-256":
+                                    item["original_hash"],
+                                "Size (Bytes)":
+                                    item["file_size"]
+                            }
+                            for item in report["evidence_set"]
+                        ]),
+                        hide_index=True
+                    )
+
+                    with st.expander(
+                        "Verified Event Attribution"
+                    ):
+
+                        st.dataframe(
+                            pd.DataFrame([
+                                {
+                                    "Event ID":
+                                        event["event_id"],
+                                    "Source":
+                                        item["source"],
+                                    "Evidence File":
+                                        item["evidence_file"],
+                                    "Record Number":
+                                        event["record_number"],
+                                    "SHA-256":
+                                        item["evidence_hash"]
+                                }
+                                for incident in report["incidents"]
+                                for item in incident["event_attribution"]
+                                for event in item["events"]
+                            ]),
+                            hide_index=True
+                        )
+
+                    with st.expander(
+                        "Chain of Custody by Evidence File"
+                    ):
+
+                        st.json(
+                            report["custody_by_evidence"]
+                        )
 
                 st.dataframe(
                     pd.DataFrame([
