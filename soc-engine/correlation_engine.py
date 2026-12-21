@@ -59,7 +59,16 @@ def correlate_alerts():
             )
 
             if (
-                alert["username"]
+                (
+                    alert["username"]
+                    or (
+                        source.lower() in {"suricata", "ufw"}
+                        and alert["source_ip"]
+                        and alert["source_ip"].lower() != "unknown"
+                        and incident["alerts"][0]["alert_type"]
+                        == alert["alert_type"]
+                    )
+                )
                 and incident["source"] == source
                 and incident["source_ip"] == alert["source_ip"]
                 and incident["username"] == alert["username"]

@@ -27,6 +27,7 @@ def process_logs(df):
     # Timestamp Normalization
     df["timestamp"] = pd.to_datetime(
         df["timestamp"],
+        format="mixed",
         utc=True,
         errors="coerce"
     )
@@ -59,7 +60,7 @@ def process_logs(df):
     df = df.dropna(subset=essential_columns)
 
     df = df[df["outcome"].isin([
-        "success", "failure", "blocked"
+        "success", "failure", "blocked", "unknown"
     ])]
 
     invalid_count = original_count - len(df)
@@ -67,7 +68,7 @@ def process_logs(df):
     # Remove Exact Duplicates
     before_dedup = len(df)
 
-    df = df.drop_duplicates()
+    df = df.loc[~df.astype(str).duplicated()].copy()
 
     duplicate_count = before_dedup - len(df)
 

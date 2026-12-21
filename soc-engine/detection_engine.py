@@ -163,6 +163,38 @@ def detect_threats():
                 ]
             })
 
+
+        # External Security Detection Rules
+        external_rules = {
+            ("suricata", "NETWORK_IDS_ALERT"): (
+                "DET-005", "NETWORK_IDS_ALERT", "LOW"
+            ),
+            ("ufw", "FIREWALL_BLOCK"): (
+                "DET-006", "FIREWALL_BLOCK", "LOW"
+            ),
+            ("wazuh", "AUTHENTICATION_FAILURE"): (
+                "DET-007", "AUTHENTICATION_FAILURE", "LOW"
+            )
+        }
+
+        external_rule = external_rules.get(
+            (event["source"].lower(), event_type)
+        )
+
+        if external_rule:
+            rule_id, alert_type, severity = external_rule
+
+            alerts.append({
+                "rule_id": rule_id,
+                "alert_type": alert_type,
+                "severity": severity,
+                "timestamp": event["timestamp"],
+                "source_ip": source_ip,
+                "username": username,
+                "event_count": 1,
+                "evidence_ids": [event["event_id"]]
+            })
+
     return alerts
 
 
