@@ -42,6 +42,24 @@ def normalize_timestamp(value, source):
     raise ValueError("Unsupported source")
 
 
+def normalize_evidence_file(file_path, source):
+
+    loaders = {
+        "suricata": load_suricata,
+        "ufw": load_ufw,
+        "wazuh": load_wazuh
+    }
+
+    source = source.lower()
+
+    if source not in loaders:
+        raise ValueError(f"Unsupported source: {source}")
+
+    events = loaders[source](file_path)
+
+    return normalize_records(events)
+
+
 def normalize_events():
 
     events = (
@@ -49,6 +67,11 @@ def normalize_events():
         + load_ufw()
         + load_wazuh()
     )
+
+    return normalize_records(events)
+
+
+def normalize_records(events):
 
     normalized = []
 

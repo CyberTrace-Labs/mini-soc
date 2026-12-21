@@ -1,3 +1,4 @@
+import os
 import csv
 import json
 import hashlib
@@ -6,12 +7,19 @@ import re
 from pathlib import Path
 
 
-EVIDENCE_DIR = (
+DEFAULT_EVIDENCE_DIR = (
     Path.home()
     / "Downloads"
     / "cybertrace_integration"
     / "evidence"
 )
+
+EVIDENCE_DIR = Path(
+    os.environ.get(
+        "CYBERTRACE_EVIDENCE_DIR",
+        str(DEFAULT_EVIDENCE_DIR)
+    )
+).expanduser().resolve()
 
 RAW_DIR = EVIDENCE_DIR / "raw"
 
@@ -32,9 +40,13 @@ def file_hash(path):
     ).hexdigest()
 
 
-def load_suricata():
+def load_suricata(file_path=None):
 
-    path = RAW_DIR / "suricata_alerts.json"
+    path = (
+        Path(file_path)
+        if file_path is not None
+        else RAW_DIR / "suricata_alerts.json"
+    )
     digest = file_hash(path)
 
     events = []
@@ -64,9 +76,13 @@ def load_suricata():
     return events
 
 
-def load_ufw():
+def load_ufw(file_path=None):
 
-    path = RAW_DIR / "ufw_block.log"
+    path = (
+        Path(file_path)
+        if file_path is not None
+        else RAW_DIR / "ufw_block.log"
+    )
     digest = file_hash(path)
 
     events = []
@@ -101,9 +117,13 @@ def load_ufw():
     return events
 
 
-def load_wazuh():
+def load_wazuh(file_path=None):
 
-    path = RAW_DIR / "opensearch_export_2026-12-19.csv"
+    path = (
+        Path(file_path)
+        if file_path is not None
+        else RAW_DIR / "opensearch_export_2026-12-19.csv"
+    )
     digest = file_hash(path)
 
     events = []
