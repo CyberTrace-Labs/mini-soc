@@ -12,8 +12,11 @@ from forensics_engine import collect_evidence
 from chain_of_custody import initialize_custody
 from evidence_mapping import (
     register_external_event,
-    verify_external_record
+    verify_external_record,
+    link_incident_to_evidence_set,
+    has_verified_evidence_set
 )
+from correlation_engine import correlate_alerts
 
 
 def load_verified_external_events():
@@ -103,6 +106,37 @@ def integrate_external_events():
             event,
             evidence_metadata[event["source"]]
         )
+
+    incidents = correlate_alerts()
+    imported_ids = {event["event_id"] for event in events}
+    linked_ids = set()
+    linked_count = 0
+
+    for incident in incidents:
+        evidence_ids = set(incident["evidence_ids"])
+
+        if not evidence_ids.intersection(imported_ids):
+            continue
+
+        link_incident_to_evidence_set(incident)
+
+        if not has_verified_evidence_set(incident):
+            raise RuntimeError(
+                "Incident evidence verification failed: "
+                + incident["incident_id"]
+            )
+
+        linked_ids.update(evidence_ids & imported_ids)
+        linked_count += 1
+
+    if linked_ids != imported_ids:
+        raise RuntimeError(
+            "Incomplete external incident evidence coverage."
+        )
+
+    print("Verified Linked Incidents:", linked_count)
+    print("Verified Linked Events:", len(linked_ids))
+    print("Evidence Coverage: PASS")
 
     print("Registered External Events:", len(events))
     print("Registered Evidence Files:", len(evidence_metadata))
