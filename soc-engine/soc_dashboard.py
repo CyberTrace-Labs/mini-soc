@@ -68,6 +68,29 @@ st.caption(
 
 # DATA FUNCTIONS
 
+def display_value(value):
+
+    if pd.isna(value):
+        return "Not Available"
+
+    if isinstance(value, str) and not value.strip():
+        return "Not Available"
+
+    return str(value)
+
+
+def display_events(frame):
+
+    result = frame.copy()
+
+    for column in ["username", "source_ip"]:
+
+        if column in result.columns:
+            result[column] = result[column].map(display_value)
+
+    return result
+
+
 def load_events():
 
     conn = sqlite3.connect(
@@ -410,6 +433,30 @@ with overview:
 
             st.plotly_chart(fig)
 
+    st.subheader("Event Source Distribution")
+
+    if not events.empty:
+
+        source_counts = (
+            events["source"]
+            .map(display_value)
+            .value_counts()
+            .rename_axis("Source")
+            .reset_index(name="Count")
+        )
+
+        fig = px.bar(
+            source_counts,
+            x="Source",
+            y="Count",
+            color="Source",
+            title="Security Events by Source"
+        )
+
+        fig.update_layout(showlegend=False)
+
+        st.plotly_chart(fig)
+
     st.subheader("Incident Summary")
 
     if incidents:
@@ -417,8 +464,9 @@ with overview:
         summary = pd.DataFrame([
             {
                 "Incident ID": i["incident_id"],
-                "Username": i["username"] or "Unknown",
-                "Source IP": i["source_ip"],
+                "Source": display_value(i.get("source")),
+                "Username": display_value(i.get("username")),
+                "Source IP": display_value(i.get("source_ip")),
                 "Severity": i["severity"],
                 "Alerts": i["alert_count"],
                 "Evidence": i["evidence_count"],
@@ -474,12 +522,27 @@ with event_tab:
         event_types
     )
 
-    filtered_events = events
+    sources = sorted(
+        events["source"]
+        .dropna()
+        .unique()
+        .tolist()
+    )
+
+    selected_sources = st.multiselect(
+        "Filter by Source",
+        options=sources,
+        default=sources
+    )
+
+    filtered_events = events[
+        events["source"].isin(selected_sources)
+    ]
 
     if selected_type != "All":
 
-        filtered_events = events[
-            events["event_type"] == selected_type
+        filtered_events = filtered_events[
+            filtered_events["event_type"] == selected_type
         ]
 
     st.write(
@@ -488,7 +551,7 @@ with event_tab:
     )
 
     st.dataframe(
-        filtered_events,
+        display_events(filtered_events),
         hide_index=True
     )
 
@@ -565,13 +628,18 @@ with incident_tab:
         )
 
         st.write(
+            "Event Source:",
+            display_value(incident.get("source"))
+        )
+
+        st.write(
             "Affected Username:",
-            incident["username"] or "Unknown"
+            display_value(incident.get("username"))
         )
 
         st.write(
             "Source IP:",
-            incident["source_ip"]
+            display_value(incident.get("source_ip"))
         )
 
         st.write(
@@ -619,7 +687,7 @@ with incident_tab:
                 x="timestamp",
                 y="event_type",
                 color="event_type",
-                hover_data=["event_id", "outcome"],
+                hover_data=["event_id", "source", "outcome"],
                 title="Incident Evidence Timeline"
             )
 
@@ -630,7 +698,7 @@ with incident_tab:
             st.plotly_chart(fig)
 
             st.dataframe(
-                timeline,
+                display_events(timeline),
                 hide_index=True
             )
 
@@ -891,6 +959,8 @@ with incident_tab:
         notes = get_investigation_notes(
             selected_id
         )
+
+
 
         st.subheader("Previous Investigation Notes")
 
@@ -1205,7 +1275,8 @@ with report_tab:
                     pd.DataFrame([
                         {
                             "Incident ID": i["incident_id"],
-                            "Username": i["username"],
+                            "Source": display_value(i.get("source")),
+                            "Username": display_value(i.get("username")),
                             "Risk Score": i["risk_score"],
                             "Risk Level": i["risk_level"],
                             "Evidence Link Verified":
