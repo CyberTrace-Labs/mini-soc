@@ -1,3 +1,5 @@
+from contextlib import closing
+
 import hashlib
 import json
 import sqlite3
@@ -92,10 +94,10 @@ def initialize_mapping_db():
         exist_ok=True
     )
 
-    with sqlite3.connect(
+    with closing(sqlite3.connect(
         MAPPING_DB,
         timeout=30
-    ) as conn:
+    )) as conn, conn:
 
         conn.execute("""
             CREATE TABLE IF NOT EXISTS evidence_links (
@@ -184,10 +186,10 @@ def get_incident_evidence(incident_id):
 
     initialize_mapping_db()
 
-    with sqlite3.connect(
+    with closing(sqlite3.connect(
         MAPPING_DB,
         timeout=30
-    ) as conn:
+    )) as conn, conn:
 
         conn.row_factory = sqlite3.Row
 
@@ -353,10 +355,10 @@ def link_incident_to_evidence(incident, metadata):
 
     initialize_mapping_db()
 
-    with sqlite3.connect(
+    with closing(sqlite3.connect(
         MAPPING_DB,
         timeout=30
-    ) as conn:
+    )) as conn, conn:
 
         conn.execute(
             """
@@ -393,7 +395,7 @@ if __name__ == "__main__":
 
     print("Mapping database initialized successfully.")
 
-    with sqlite3.connect(MAPPING_DB) as conn:
+    with closing(sqlite3.connect(MAPPING_DB)) as conn, conn:
 
         count = conn.execute(
             "SELECT COUNT(*) FROM evidence_links"

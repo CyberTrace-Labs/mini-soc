@@ -177,7 +177,7 @@ def collect_evidence(snapshot=None):
         raise
 
 
-if __name__ == "_main_":
+if __name__ == "__main__":
 
     metadata = collect_evidence()
 

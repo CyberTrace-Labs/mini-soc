@@ -1,3 +1,4 @@
+
 import sqlite3
 
 from collections import defaultdict, deque
@@ -8,6 +9,14 @@ from event_storage import DB_PATH
 FAILED_LOGIN_THRESHOLD = 5
 
 TIME_WINDOW = timedelta(minutes=5)
+
+
+def has_known_value(value):
+
+    return (
+        isinstance(value, str)
+        and bool(value.strip())
+    )
 
 
 def detect_threats():
@@ -44,19 +53,36 @@ def detect_threats():
 
         source_ip = event["source_ip"]
 
+        source = event["source"]
+
+        outcome = event["outcome"]
+
         timestamp = datetime.fromisoformat(
             event["timestamp"]
         )
 
+        # Multi-event rules require known identifiers
+        can_group = (
+            has_known_value(source)
+            and has_known_value(source_ip)
+            and has_known_value(username)
+        )
+
         key = (
-            event["source"],
+            source,
             source_ip,
             username
-        )
+        ) if can_group else None
 
         # DET-001: Possible Brute Force
 
         if event_type == "LOGIN_FAILED":
+
+            if not can_group:
+                continue
+
+            if outcome != "failure":
+                continue
 
             attempts = failed_attempts[key]
 
@@ -98,14 +124,19 @@ def detect_threats():
 
         elif event_type == "LOGIN_SUCCESS":
 
+            if not can_group:
+                continue
+
+            if outcome != "success":
+                continue
+
             previous_attack = recent_brute_force.pop(
                 key,
                 None
             )
 
             if (
-                username
-                and previous_attack is not None
+                previous_attack is not None
                 and timedelta(0)
                 <= timestamp - previous_attack["timestamp"]
                 <= TIME_WINDOW

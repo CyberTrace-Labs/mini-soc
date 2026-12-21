@@ -14,15 +14,29 @@ DB_PATH = (
 )
 
 
+def to_sql_value(value):
+
+    if pd.isna(value):
+        return None
+
+    return value
+
+
 def store_events(df):
 
     DB_PATH.parent.mkdir(
-        parents=True, exist_ok=True
+        parents=True,
+        exist_ok=True
     )
 
-    conn = sqlite3.connect(DB_PATH)
+    conn = sqlite3.connect(
+        DB_PATH,
+        timeout=10
+    )
 
     try:
+
+        # Create a compatible database schema
         conn.execute("""
             CREATE TABLE IF NOT EXISTS events (
                 event_id TEXT PRIMARY KEY,
@@ -30,10 +44,37 @@ def store_events(df):
                 source TEXT NOT NULL,
                 event_type TEXT NOT NULL,
                 username TEXT,
-                source_ip TEXT NOT NULL,
+                source_ip TEXT,
                 outcome TEXT NOT NULL
             )
         """)
+
+        # Verify database compatibility
+        columns = conn.execute(
+            "PRAGMA table_info(events)"
+        ).fetchall()
+
+        source_ip_column = next(
+            (
+                column for column in columns
+                if column[1] == "source_ip"
+            ),
+            None
+        )
+
+        if source_ip_column is None:
+
+            raise RuntimeError(
+                "Database source_ip column is missing"
+            )
+
+        if source_ip_column[3] == 1:
+
+            raise RuntimeError(
+                "Database migration required. "
+                "Run backup_database.py and "
+                "migrate_database.py first."
+            )
 
         before = conn.total_changes
 
@@ -52,14 +93,13 @@ def store_events(df):
                 VALUES (?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(event_id) DO NOTHING
             """, (
-                event["event_id"],
+                to_sql_value(event["event_id"]),
                 event["timestamp"].isoformat(),
-                event["source"],
-                event["event_type"],
-                None if pd.isna(event["username"])
-                else event["username"],
-                event["source_ip"],
-                event["outcome"]
+                to_sql_value(event["source"]),
+                to_sql_value(event["event_type"]),
+                to_sql_value(event["username"]),
+                to_sql_value(event["source_ip"]),
+                to_sql_value(event["outcome"])
             ))
 
         inserted = conn.total_changes - before
@@ -74,7 +114,14 @@ def store_events(df):
         print("New Events Stored:", inserted)
         print("Total Stored Events:", total)
 
+    except Exception:
+
+        conn.rollback()
+
+        raise
+
     finally:
+
         conn.close()
 
 

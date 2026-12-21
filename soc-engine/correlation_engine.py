@@ -3,7 +3,7 @@ import sqlite3
 import uuid
 
 from datetime import datetime, timedelta
-from detection_engine import detect_threats
+from detection_engine import detect_threats, has_known_value
 from event_storage import DB_PATH
 
 
@@ -29,11 +29,14 @@ def correlate_alerts():
     conn.row_factory = sqlite3.Row
 
     try:
+
         events = {
             row["event_id"]: dict(row)
             for row in conn.execute("SELECT * FROM events")
         }
+
     finally:
+
         conn.close()
 
     incidents = []
@@ -50,25 +53,47 @@ def correlate_alerts():
             alert["evidence_ids"][0]
         ]["source"]
 
+        source_ip = alert["source_ip"]
+
+        username = alert["username"]
+
+        # Correlation requires known identifiers
+        can_correlate = (
+            has_known_value(source)
+            and has_known_value(source_ip)
+            and has_known_value(username)
+        )
+
         matched_incident = None
 
-        for incident in reversed(incidents):
+        if can_correlate:
 
-            last_seen = datetime.fromisoformat(
-                incident["last_seen"]
-            )
+            for incident in reversed(incidents):
 
-            if (
-                alert["username"]
-                and incident["source"] == source
-                and incident["source_ip"] == alert["source_ip"]
-                and incident["username"] == alert["username"]
-                and timedelta(0) <= timestamp - last_seen
-                <= CORRELATION_WINDOW
-            ):
-                matched_incident = incident
-                break
+                last_seen = datetime.fromisoformat(
+                    incident["last_seen"]
+                )
 
+                incident_has_identifiers = (
+                    has_known_value(incident["source"])
+                    and has_known_value(incident["source_ip"])
+                    and has_known_value(incident["username"])
+                )
+
+                if (
+                    incident_has_identifiers
+                    and incident["source"] == source
+                    and incident["source_ip"] == source_ip
+                    and incident["username"] == username
+                    and timedelta(0)
+                    <= timestamp - last_seen
+                    <= CORRELATION_WINDOW
+                ):
+
+                    matched_incident = incident
+                    break
+
+        # Create an independent incident if no match exists
         if matched_incident is None:
 
             matched_incident = {
@@ -78,8 +103,8 @@ def correlate_alerts():
                     alert["evidence_ids"][0]
                 )),
                 "source": source,
-                "source_ip": alert["source_ip"],
-                "username": alert["username"],
+                "source_ip": source_ip,
+                "username": username,
                 "first_seen": alert["timestamp"],
                 "last_seen": alert["timestamp"],
                 "severity": alert["severity"],
@@ -97,20 +122,24 @@ def correlate_alerts():
 
         matched_incident["last_seen"] = alert["timestamp"]
 
+        # Preserve the highest severity
         if (
             SEVERITY_LEVELS[alert["severity"]]
             > SEVERITY_LEVELS[
                 matched_incident["severity"]
             ]
         ):
+
             matched_incident["severity"] = alert["severity"]
 
     for incident in incidents:
 
+        # Remove duplicate evidence references
         incident["evidence_ids"] = list(dict.fromkeys(
             incident["evidence_ids"]
         ))
 
+        # Reconstruct the incident timeline
         timeline = sorted(
             [
                 events[event_id]
@@ -120,10 +149,13 @@ def correlate_alerts():
         )
 
         incident["timeline"] = timeline
+
         incident["first_seen"] = timeline[0]["timestamp"]
+
         incident["last_seen"] = timeline[-1]["timestamp"]
 
         incident["alert_count"] = len(incident["alerts"])
+
         incident["evidence_count"] = len(timeline)
 
     return incidents
@@ -134,6 +166,7 @@ if __name__ == "__main__":
     incidents = correlate_alerts()
 
     print("\n=== CYBER TRACE: Correlation Engine ===")
+
     print("Total Incidents:", len(incidents))
 
     for incident in incidents:
@@ -152,11 +185,13 @@ if __name__ == "__main__":
         print("\nRelated Alerts:")
 
         for alert in incident["alerts"]:
+
             print("-", alert["alert_type"])
 
         print("\nIncident Timeline:")
 
         for event in incident["timeline"]:
+
             print(
                 event["timestamp"],
                 event["event_type"]

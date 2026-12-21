@@ -1,4 +1,3 @@
-
 import pandas as pd
 
 from log_ingestion import load_logs
@@ -10,6 +9,7 @@ def process_logs(df):
 
     original_count = len(df)
 
+    # Required Event Schema
     required_columns = [
         "event_id",
         "timestamp",
@@ -31,20 +31,39 @@ def process_logs(df):
         errors="coerce"
     )
 
-    # Text Normalization
+    # Event Type Normalization
     df["event_type"] = (
-        df["event_type"].astype("string").str.strip().str.upper()
+        df["event_type"]
+        .astype("string")
+        .str.strip()
+        .str.upper()
     )
 
+    # Outcome Normalization
     df["outcome"] = (
-        df["outcome"].astype("string").str.strip().str.lower()
+        df["outcome"]
+        .astype("string")
+        .str.strip()
+        .str.lower()
+        .replace("", pd.NA)
+        .fillna("unknown")
     )
 
+    # Username Normalization
     df["username"] = (
-        df["username"].astype("string").str.strip()
+        df["username"]
+        .astype("string")
+        .str.strip()
+        .replace("", pd.NA)
     )
 
-    df["username"] = df["username"].replace("", pd.NA)
+    # Source IP Normalization
+    df["source_ip"] = (
+        df["source_ip"]
+        .astype("string")
+        .str.strip()
+        .replace("", pd.NA)
+    )
 
     # Validate Essential Fields
     essential_columns = [
@@ -52,14 +71,17 @@ def process_logs(df):
         "timestamp",
         "source",
         "event_type",
-        "source_ip",
         "outcome"
     ]
 
     df = df.dropna(subset=essential_columns)
 
+    # Validate Supported Outcomes
     df = df[df["outcome"].isin([
-        "success", "failure", "blocked"
+        "success",
+        "failure",
+        "blocked",
+        "unknown"
     ])]
 
     invalid_count = original_count - len(df)
@@ -71,6 +93,7 @@ def process_logs(df):
 
     duplicate_count = before_dedup - len(df)
 
+    # Detect Conflicting Event IDs
     if df["event_id"].duplicated().any():
         raise ValueError("Conflicting event IDs detected")
 
@@ -78,6 +101,7 @@ def process_logs(df):
     df = df.sort_values("timestamp")
     df = df.reset_index(drop=True)
 
+    # Processing Statistics
     print("Original Events:", original_count)
     print("Invalid Events:", invalid_count)
     print("Duplicate Events:", duplicate_count)
