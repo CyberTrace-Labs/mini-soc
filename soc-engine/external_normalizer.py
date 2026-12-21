@@ -9,7 +9,17 @@ from external_evidence import (
 )
 
 
-def normalize_timestamp(value, source):
+# Verified against historical journal on 2026-12-21.
+# All 11 records matched the UTC journal for 2026-12-13.
+VERIFIED_UFW_CONTEXT = {
+    "6a26a46dd1352be512194a420295772c2ca68c35b0a82958f1fee4eefd6bc42a": {
+        "year": 2026,
+        "timezone": timezone.utc
+    }
+}
+
+
+def normalize_timestamp(value, source, evidence_hash=None):
 
     if source == "suricata":
 
@@ -19,11 +29,16 @@ def normalize_timestamp(value, source):
 
     if source == "ufw":
 
+        context = VERIFIED_UFW_CONTEXT.get(evidence_hash)
+
+        if context is None:
+            return value
+
         return datetime.strptime(
-            "2026 " + value,
+            str(context["year"]) + " " + value,
             "%Y %b %d %H:%M:%S"
         ).replace(
-            tzinfo=timezone.utc
+            tzinfo=context["timezone"]
         ).isoformat()
 
     if source == "wazuh":
@@ -83,7 +98,8 @@ def normalize_records(events):
 
         event["timestamp"] = normalize_timestamp(
             event["timestamp"],
-            event["source"]
+            event["source"],
+            event.get("evidence_hash")
         )
 
         if event["source"] == "suricata":
@@ -93,6 +109,14 @@ def normalize_records(events):
         if event["source"] == "wazuh":
 
             event["timestamp_status"] = "timezone_unconfirmed"
+
+        elif (
+            event["source"] == "ufw"
+            and event.get("evidence_hash")
+            not in VERIFIED_UFW_CONTEXT
+        ):
+
+            event["timestamp_status"] = "year_timezone_unconfirmed"
 
         else:
 
