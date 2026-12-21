@@ -20,7 +20,11 @@ from soc_auth import (
 from event_storage import DB_PATH
 from risk_engine import score_incidents
 
-from forensics_engine import EVIDENCE_DIR
+from forensics_engine import (
+    EVIDENCE_DIR,
+    get_evidence_path,
+    verify_evidence_metadata
+)
 
 from chain_of_custody import (
     load_custody,
@@ -30,7 +34,8 @@ from chain_of_custody import (
 from evidence_mapping import (
     get_incident_evidence,
     incident_fingerprint,
-    verify_incident_snapshot
+    verify_incident_evidence,
+    has_custody_link
 )
 
 from investigation_notes import (
@@ -138,9 +143,12 @@ def verify_evidence_folder(folder):
         )
     )
 
-    evidence_bytes = (
-        folder / "security.jsonl"
-    ).read_bytes()
+    if metadata["evidence_id"] != folder.name:
+        raise ValueError("Evidence ID mismatch.")
+
+    evidence_path = get_evidence_path(metadata)
+
+    evidence_bytes = evidence_path.read_bytes()
 
     current_hash = hashlib.sha256(
         evidence_bytes
@@ -148,6 +156,8 @@ def verify_evidence_folder(folder):
 
     verified = (
         metadata["evidence_id"] == folder.name
+        and verify_evidence_metadata(metadata)
+        and len(evidence_bytes) == metadata["file_size"]
         and current_hash == metadata["original_hash"]
         and current_hash == metadata["evidence_hash"]
         and metadata["integrity_verified"] is True
@@ -214,9 +224,22 @@ def data_signature():
 
         paths = [
             folder / "metadata.json",
-            folder / "security.jsonl",
             folder / "custody.jsonl"
         ]
+
+        try:
+
+            metadata = json.loads(
+                (folder / "metadata.json").read_text(
+                    encoding="utf-8"
+                )
+            )
+
+            if metadata["evidence_id"] == folder.name:
+                paths.append(get_evidence_path(metadata))
+
+        except (OSError, ValueError, KeyError, TypeError):
+            pass
 
         paths.extend(
             folder.glob("report_*.json")
@@ -741,28 +764,17 @@ with incident_tab:
                         verify_custody_chain(folder)
                     )
 
-                    records = load_custody(folder)
-
-                    custody_link = any(
-                        record["action"]
-                        == "INCIDENT_LINKED"
-                        and record["details"].get(
-                            "incident_id"
-                        ) == selected_id
-                        and record["details"].get(
-                            "fingerprint"
-                        ) == fingerprint
-                        for record in records
-                    )
-
                     verified = (
                         current_version
                         and integrity
                         and custody_valid
-                        and custody_link
-                        and verify_incident_snapshot(
+                        and has_custody_link(
+                            folder,
+                            incident
+                        )
+                        and verify_incident_evidence(
                             incident,
-                            snapshot
+                            metadata
                         )
                     )
 
@@ -1079,8 +1091,32 @@ with forensic_tab:
             )
 
             st.write(
+                "Evidence Source:",
+                metadata.get(
+                    "source", "web_application"
+                )
+            )
+
+            st.write(
+                "Evidence Filename:",
+                metadata.get(
+                    "filename", "security.jsonl"
+                )
+            )
+
+            st.write(
                 "Original Source:",
                 metadata["original_source"]
+            )
+
+            st.write(
+                "Hash Algorithm:",
+                metadata["algorithm"]
+            )
+
+            st.write(
+                "Evidence Size:",
+                f'{metadata["file_size"]:,} bytes'
             )
 
             st.caption("Original SHA-256")
@@ -1092,6 +1128,20 @@ with forensic_tab:
             st.caption("Current SHA-256")
 
             st.code(current_hash)
+
+            external_evidence = (
+                metadata.get(
+                    "source", "web_application"
+                ) != "web_application"
+            )
+
+            if external_evidence:
+
+                st.info(
+                    "External evidence integrity verification is available. "
+                    "Incident attribution requires verified raw record "
+                    "mappings and a valid chain of custody."
+                )
 
             if st.button(
                 "Verify Evidence Integrity",
