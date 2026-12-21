@@ -5,6 +5,7 @@ import unittest
 
 from contextlib import ExitStack, redirect_stdout
 from io import StringIO
+from datetime import timezone
 from pathlib import Path
 from unittest.mock import patch
 
@@ -138,6 +139,22 @@ class MultiFileEvidenceTests(unittest.TestCase):
 
         coc.initialize_custody(metadata)
 
+        if source == "ufw":
+            from external_normalizer import VERIFIED_UFW_CONTEXT
+
+            # Synthetic fixture context, scoped to this test only.
+            self.stack.enter_context(
+                patch.dict(
+                    VERIFIED_UFW_CONTEXT,
+                    {
+                        digest: {
+                            "year": 2026,
+                            "timezone": timezone.utc
+                        }
+                    }
+                )
+            )
+
         events = self.normalize(path, source)
 
         for event in events:
@@ -167,6 +184,50 @@ class MultiFileEvidenceTests(unittest.TestCase):
             if record["action"]
             == "INCIDENT_EVIDENCE_SET_LINKED"
         ]
+
+    def test_unverified_ufw_context_rejected(self):
+
+        from external_normalizer import VERIFIED_UFW_CONTEXT
+
+        content = (
+            b"Dec 19 10:03:00 [UFW BLOCK] SRC=192.0.2.20\n"
+        )
+
+        path = self.raw_dir / "unverified_ufw.log"
+        path.write_bytes(content)
+
+        digest = hashlib.sha256(content).hexdigest()
+
+        self.assertNotIn(digest, VERIFIED_UFW_CONTEXT)
+
+        metadata = fe.collect_evidence(
+            source="ufw",
+            source_path=path,
+            expected_hash=digest
+        )
+
+        coc.initialize_custody(metadata)
+
+        events = self.normalize(path, "ufw")
+
+        self.assertEqual(len(events), 1)
+
+        self.assertEqual(
+            events[0]["timestamp_status"],
+            "year_timezone_unconfirmed"
+        )
+
+        with self.assertRaisesRegex(
+            RuntimeError,
+            "External raw record verification failed"
+        ):
+            em.register_external_event(events[0], metadata)
+
+        self.assertIsNone(
+            em.get_external_event_mapping(
+                events[0]["event_id"]
+            )
+        )
 
     def test_01_automatic_resolution(self):
 
