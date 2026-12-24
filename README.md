@@ -199,13 +199,22 @@ Consult the technical documentation for the operational checklist and troublesho
 ### Salma Zakaria Abd
 **Security Developer & Blue Team**
 
-- Secure company web application
-- SOC software development
-- Log processing and event storage
-- Detection and correlation engines
-- Risk scoring
-- Digital forensics engine
-- SOC dashboard
+- Secure Company Web Application
+- Software Security & Access Control
+- Automated Log Processing & Event Storage
+- Rule-Based Threat Detection Engine
+- Incident Correlation Engine
+- Attack Timeline Reconstruction
+- Risk Scoring & Incident Prioritization
+- Digital Forensics Engine
+- Multi-File Evidence Mapping & Integrity Verification
+- Automated Forensic Report Generation
+- Report Integrity Verification & Review Functionality
+- Incident Status Management
+- Investigation Notes Functionality
+- Interactive SOC Dashboard
+- Database Migration & Data Preservation
+- Automated SOC Processing Worker
 
 
 ### Shared Responsibilities
