@@ -16,6 +16,13 @@ Built for controlled enterprise-lab scenarios, CYBER TRACE transforms security e
 
 ---
 
+## 🎬 MVP Demonstration
+
+Explore CYBER TRACE in action — from security monitoring and threat detection to incident investigation and digital evidence verification.
+
+[▶️ Download the Full Demo Video](https://github.com/CyberTrace-Labs/mini-soc/releases/download/v1.0.0-mvp/DEMO_cybertrace.mp4)
+---
+
 ## Why CYBER TRACE?
 
 Security events are often scattered across multiple tools, requiring analysts to manually correlate logs, reconstruct incidents, and verify digital evidence.
