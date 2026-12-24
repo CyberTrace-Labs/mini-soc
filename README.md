@@ -194,7 +194,7 @@ Consult the technical documentation for the operational checklist and troublesho
 - Suricata, Wireshark, and UFW monitoring
 - Wazuh integration
 - Digital evidence acquisition and preservation
-- External evidence integration
+
 
 ### Salma Zakaria Abd
 **Security Developer & Blue Team**
@@ -216,7 +216,7 @@ Consult the technical documentation for the operational checklist and troublesho
 - Final system integration
 - Testing and validation
 - Documentation and presentation
-
+- External evidence integration
 ---
 
 ## MVP Status & Future Development
