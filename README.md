@@ -1,123 +1,258 @@
-<div align="center">
-
 # CYBER TRACE
+### Intelligent Mini SOC — Evidence-Driven Attack Detection & Reconstruction
 
-### From Attack to Evidence. From Evidence to Defense.
+![Status](https://img.shields.io/badge/Status-MVP-8B5E3C)
+![Python](https://img.shields.io/badge/Python-SOC_Engine-3776AB)
+![Purple Team](https://img.shields.io/badge/Approach-Purple_Team-795C83)
+![Forensics](https://img.shields.io/badge/Evidence-SHA--256-58734B)
 
-**Purple Teaming · Mini SOC · Digital Forensics**
+**From Attack to Evidence. From Evidence to Defense.**
 
-![Status](https://img.shields.io/badge/Status-In_Development-475569?style=flat-square)
-![Python](https://img.shields.io/badge/Language-Python-3776AB?style=flat-square)
-![Approach](https://img.shields.io/badge/Approach-Purple_Team-7C3AED?style=flat-square)
+CYBER TRACE is an evidence-driven Mini Security Operations Center (SOC) that connects security monitoring with attack detection, incident investigation, and digital forensics.
 
-</div>
+Built for controlled enterprise-lab scenarios, CYBER TRACE transforms security events into explainable, evidence-backed investigations.
+
+> A security alert tells you that something happened. CYBER TRACE helps you understand what happened, how the incident developed, and which evidence supports the findings.
 
 ---
 
-## Project Overview
+## Why CYBER TRACE?
 
-CYBER TRACE is a proposed integrated cybersecurity platform that brings offensive security, defensive monitoring, and digital investigation together within an isolated virtual enterprise laboratory.
+Security events are often scattered across multiple tools, requiring analysts to manually correlate logs, reconstruct incidents, and verify digital evidence.
 
-The project follows the complete security incident lifecycle: assessing vulnerabilities, simulating authorized attacks, detecting suspicious activity, reconstructing incidents from digital evidence, implementing security controls, and validating their effectiveness through repeatable tests.
+CYBER TRACE addresses this challenge through a custom, multilayer SOC architecture that connects security monitoring, detection, correlation, risk assessment, and forensic investigation within one platform.
 
-Its central contribution is a custom event correlation and incident reconstruction engine that transforms fragmented security events into explainable investigations.
+The platform follows a **Purple Team approach**, combining controlled offensive security testing with defensive monitoring and investigation.
 
-## Core Capabilities
+---
 
-| Module | Planned capability |
-| --- | --- |
-| Asset Discovery | Identify network assets, services, and exposed ports. |
-| Threat Detection | Monitor network and endpoint security events. |
-| Event Correlation | Associate related events using timestamps, assets, and identifiers. |
-| Attack Replay | Reconstruct observed incidents through an interactive timeline. |
-| Digital Evidence | Preserve evidence metadata and verify file integrity using SHA-256. |
-| Defense Validation | Compare security test outcomes before and after remediation. |
-| SOC Dashboard | Visualize incidents, evidence, risk, and validation results. |
+## Core Features
+
+| Feature | Description |
+|---|---|
+| Security Monitoring | Processes application activity and supported external security records. |
+| Detection Engine | Identifies suspicious behavior using explainable security rules. |
+| Incident Correlation | Groups related security events into meaningful incidents. |
+| Attack Reconstruction | Reconstructs ordered incident timelines. |
+| Risk Scoring | Prioritizes incidents using a 0–100 risk score. |
+| Digital Forensics | Verifies evidence integrity using SHA-256 hashing. |
+| Chain of Custody | Maintains traceable evidence handling records. |
+| SOC Dashboard | Provides centralized security visibility and investigation capabilities. |
+| Evidence Mapping | Connects incidents to supporting digital evidence. |
+| Forensic Reporting | Generates investigation and evidence reports. |
+| External Integration | Imports verified records from Wazuh, Suricata, and UFW. |
+| Software Security | Implements authentication, role-based access, and CSRF protection. |
+
+---
 
 ## System Architecture
 
 ```mermaid
-flowchart TD
-    A[Authorized Security Testing] --> B[Virtual Enterprise Lab]
-    B --> C[Security Logs and Network Evidence]
-    C --> D[CYBER TRACE Engine]
-    D --> E[Event Correlation and Reconstruction]
-    E --> F[SOC Dashboard and Investigation]
-    F --> G[Remediation and Defense Validation]
-    G -->|Retest| B
+flowchart LR
+    A[Authorized Security Testing] --> B[Company Web Application]
+    A --> C[Network and Endpoint Monitoring]
+
+    B --> D[Application Logs]
+    C --> E[External Evidence]
+
+    D --> F[Data Validation and Normalization]
+    E --> G[Acquisition Verification]
+    G --> F
+
+    F --> H[(SQLite Event Storage)]
+    H --> I[Detection Engine]
+    I --> J[Correlation Engine]
+
+    J --> K[Risk Scoring]
+    J --> L[Digital Forensics]
+    E --> L
+
+    L --> M[SHA-256 and Chain of Custody]
+    K --> N[SOC Dashboard]
+    M --> N
+    N --> O[Investigation and Reporting]
+
+    classDef source fill:#efe6d9,stroke:#956a4c,color:#30251c
+    classDef engine fill:#e2d3bd,stroke:#956a4c,color:#30251c
+    classDef output fill:#e2eadf,stroke:#58734b,color:#273b22
+
+    class A,B,C,D,E source
+    class F,G,H,I,J,K,L,M engine
+    class N,O output
 ```
 
-## Security Methodology
-
-| Phase | Objective |
-| --- | --- |
-| Build | Establish the isolated lab and document its security baseline. |
-| Attack | Perform controlled and authorized security assessments. |
-| Detect | Collect security alerts and supporting observations. |
-| Investigate | Correlate events and reconstruct incidents. |
-| Defend | Remediate vulnerabilities and strengthen security controls. |
-| Retest | Repeat equivalent tests under documented conditions. |
-| Validate | Measure effectiveness and report remaining weaknesses. |
-
-## Technology Stack
-
-| Domain | Proposed technologies |
-| --- | --- |
-| Infrastructure | VirtualBox or VMware, Kali Linux, Ubuntu, Cisco Packet Tracer |
-| Security Assessment | Nmap, Burp Suite, OWASP Juice Shop, GoPhish |
-| Monitoring | Wireshark, Wazuh, Suricata |
-| Digital Investigation | PCAP, static and dynamic analysis of safe samples, VirusTotal, SHA-256 |
-| Software Development | Python, SQLite, Streamlit, Plotly |
-| Security Frameworks | MITRE ATT&CK, OWASP, CIA Triad |
-| Collaboration | Git, GitHub |
-
-The final technology stack will depend on laboratory resources and implementation feasibility.
-
-## Security Scenarios and Defense Validation
-
-| Test scenario | Proposed security control | Validation |
-| --- | --- | --- |
-| Exposed network services | Firewall and service hardening | Repeat network assessment |
-| SQL injection | Parameterized queries | Repeat authorized web tests |
-| Broken access control | Server-side authorization | Verify access restrictions |
-| Unauthorized file access | Least privilege and Linux permissions | Verify file access |
-| Suspicious file changes | File integrity monitoring | Verify detection |
-| Simulated phishing | Awareness and email security controls | Repeat controlled assessment |
-
-Selected scenarios will be evaluated using detection rate, false positive rate, correlation accuracy, detection time, and remediation effectiveness. Results will be published after testing; no security improvements are claimed before validation.
-
-## Development Roadmap
-
-- [x] Define project concept and name.
-- [x] Create GitHub repository.
-- [ ] Establish repository structure and laboratory environment.
-- [ ] Implement security baseline and controlled test scenarios.
-- [ ] Configure monitoring and evidence collection.
-- [ ] Develop the correlation and reconstruction engine.
-- [ ] Build the interactive SOC dashboard.
-- [ ] Apply defenses and validate their effectiveness.
-- [ ] Complete technical documentation and final demonstration.
-
-## Development Team
-
-| Team member | GitHub |
-| --- | --- |
-| Enshirah Ahmad Khader | [enshirah-khader](https://github.com/enshirah-khader) |
-| Salma Zakaria Abed | [sal-x-x](https://github.com/sal-x-x) |
-
-**Project:** Cybersecurity Diploma Graduation Project  
-
-
-## Ethical and Legal Notice
-
-All security assessments are restricted to explicitly authorized, isolated laboratory systems using synthetic data and test accounts. Credentials, sensitive logs, private keys, and unsafe malware samples must not be committed to this repository.
+Wireshark packet captures support independent packet-level investigation. Supported external records enter the SOC through verified batch ingestion, while original evidence remains separate from normalized records.
 
 ---
 
-<div align="center">
+## MVP Validation Results
 
-**CYBER TRACE**
+**Integrated MVP checkpoint — December 21, 2026**
 
-*Every attack leaves evidence. Every defense must be validated.*
+| Security Events | Alerts | Incidents | High / Critical Incidents |
+|:---:|:---:|:---:|:---:|
+| **104** | **38** | **20** | **4** |
 
-</div>
+### Verified Integration Results
+
+- 86 existing application events preserved.
+- 18 external security events successfully imported.
+- 18/18 external integration checks passed.
+- Zero duplicate records added during historical re-import testing.
+- Five linked external incidents.
+- Five automatically generated external forensic reports.
+- 139/139 regression tests passed at the automatic external-report checkpoint.
+- SHA-256 evidence integrity verification and tampering detection.
+
+These results represent recorded controlled-laboratory validation checkpoints.
+
+---
+
+## Technology Stack
+
+| Category | Technologies |
+|---|---|
+| Programming | Python |
+| Web Application | Flask, HTML, CSS |
+| SOC Dashboard | Streamlit, Plotly |
+| Database | SQLite |
+| Data Processing | pandas, JSONL, JSON, CSV |
+| Security Monitoring | Wazuh, Suricata |
+| Network Analysis | Wireshark |
+| Server Hardening | UFW, Ubuntu Server |
+| Digital Forensics | SHA-256, Chain of Custody |
+| Virtual Laboratory | VirtualBox, Kali Linux, Ubuntu Server, Windows |
+| Version Control | Git, GitHub |
+
+---
+
+## Repository Structure
+
+```text
+mini-soc/
+├── web-app/
+│   └── Company application and security logging
+├── soc-engine/
+│   └── Detection, correlation, risk scoring and forensics
+├── docs/
+│   └── Technical documentation and presentation
+└── README.md
+```
+
+---
+
+## Quick Start
+
+### Prerequisites
+
+- Python and a virtual environment.
+- Flask, Streamlit, pandas, and Plotly dependencies.
+- A prepared virtual laboratory for external security testing.
+- Authorized access to the repository and evidence package.
+
+### Clone the Repository
+
+```bash
+git clone https://github.com/CyberTrace-Labs/mini-soc.git
+cd mini-soc
+git checkout integration/final-integration
+```
+
+### Operational Workflow
+
+1. Configure the local application environment and authorized accounts.
+2. Start the company web application.
+3. Generate controlled security events.
+4. Process and normalize security logs.
+5. Execute the detection and correlation components.
+6. Launch the SOC dashboard.
+7. Investigate incidents and verify associated evidence.
+
+For external evidence integration, configure `CYBERTRACE_EVIDENCE_DIR` and use the supported verification and import components.
+
+Consult the technical documentation for the operational checklist and troubleshooting. Confirm exact dependency installation and startup commands against the checked-out source code.
+
+---
+
+## Documentation
+
+- [Technical Documentation](docs/Last_cybertrace_doc.docx)
+- [MVP Presentation](docs/Last_cybertrace.pptx)
+
+<!-- Add the published MVP demo video link here when available. -->
+
+---
+
+## Development Team
+
+### Enshirah Ahmad Khader 
+**Network Security & Digital Evidence Collection**
+
+- Virtual laboratory and network architecture
+- Server configuration and network hardening
+- Authorized Red Team security assessment
+- Suricata, Wireshark, and UFW monitoring
+- Wazuh integration
+- Digital evidence acquisition and preservation
+- External evidence integration
+
+### Salma Zakaria Abd
+**Security Developer & Blue Team**
+
+- Secure company web application
+- SOC software development
+- Log processing and event storage
+- Detection and correlation engines
+- Risk scoring
+- Digital forensics engine
+- SOC dashboard
+
+
+### Shared Responsibilities
+
+- Data normalization
+- Chain of custody
+- Incident investigation
+- Final system integration
+- Testing and validation
+- Documentation and presentation
+
+---
+
+## MVP Status & Future Development
+
+CYBER TRACE is currently an integrated Minimum Viable Product (MVP), designed for controlled laboratory security monitoring and evidence-driven investigation.
+
+Future development includes:
+
+- Continuous automated external event ingestion.
+- Expanded detection and correlation capabilities.
+- End-to-end automated SSH brute-force classification.
+- Additional security telemetry sources.
+- Improved scalability and deployment capabilities.
+
+The current analytics engine uses explainable, rule-based detection rather than machine learning.
+
+---
+
+## Responsible Use
+
+CYBER TRACE is intended for authorized security monitoring, controlled security testing, and digital forensic investigation.
+
+All security testing must be conducted exclusively within environments where explicit authorization has been granted.
+
+---
+
+### CYBER TRACE
+
+**Detect. Correlate. Investigate. Verify.**
+
+*From Attack to Evidence. From Evidence to Defense.*
+---
+
+## Connect With Us
+
+| Team Member | GitHub | LinkedIn |
+| --- | :---: | :---: |
+| **Enshirah Ahmad Khader** | [![GitHub](https://img.shields.io/badge/GitHub-181717?style=flat-square&logo=github)](https://github.com/enshirah-khader) | [![LinkedIn](https://img.shields.io/badge/LinkedIn-0A66C2?style=flat-square&logo=linkedin)](https://www.linkedin.com/in/enshirah-khader?utm_source=share_via&utm_content=profile&utm_medium=member_ios) |
+| **Salma Zakaria Abed** | [![GitHub](https://img.shields.io/badge/GitHub-181717?style=flat-square&logo=github)](https://github.com/sal-x-x) | [![LinkedIn](https://img.shields.io/badge/LinkedIn-0A66C2?style=flat-square&logo=linkedin)](https://www.linkedin.com/in/salma-zakaria-005x?utm_source=share_via&utm_content=profile&utm_medium=member_ios) |

@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+ 
+{% block content %}
+ 
+<section class="hero">
+    <span class="tag">INTERNAL COMPANY SYSTEM</span>
+ 
+    <h1>{{ company }}</h1>
+ 
+    <p>Secure access to your workplace, projects,
+       and company resources.</p>
+ 
+    <a class="btn" href="{{ url_for('login') }}">
+        Employee Login
+    </a>
+</section>
+ 
+{% endblock %}
