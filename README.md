@@ -203,7 +203,7 @@ Consult the technical documentation for the operational checklist and troublesho
 - SHA-256 Evidence Integrity Verification & Forensic Backup Validation
 
 
-### Salma Zakaria Abd
+### Salma Zakaria Abed
 **Security Developer & Blue Team**
 
 - Secure Company Web Application
