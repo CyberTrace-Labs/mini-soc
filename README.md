@@ -185,7 +185,7 @@ Consult the technical documentation for the operational checklist and troublesho
 
 ## Development Team
 
-### Enshirah Ahmad Khader
+### Enshirah Ahmad Khader 
 **Network Security & Digital Evidence Collection**
 
 - Virtual laboratory and network architecture
@@ -248,3 +248,11 @@ All security testing must be conducted exclusively within environments where exp
 **Detect. Correlate. Investigate. Verify.**
 
 *From Attack to Evidence. From Evidence to Defense.*
+---
+
+## Connect With Us
+
+| Team Member | GitHub | LinkedIn |
+| --- | :---: | :---: |
+| **Enshirah Ahmad Khader** | [![GitHub](https://img.shields.io/badge/GitHub-181717?style=flat-square&logo=github)](https://github.com/enshirah-khader) | [![LinkedIn](https://img.shields.io/badge/LinkedIn-0A66C2?style=flat-square&logo=linkedin)]([ENSHIRAH_LINKEDIN_URL](https://www.linkedin.com/in/enshirah-khader?utm_source=share_via&utm_content=profile&utm_medium=member_ios)) |
+| **Salma Zakaria Abed** | [![GitHub](https://img.shields.io/badge/GitHub-181717?style=flat-square&logo=github)](https://github.com/sal-x-x) | [![LinkedIn](https://img.shields.io/badge/LinkedIn-0A66C2?style=flat-square&logo=linkedin)]([SALMA_LINKEDIN_URL](https://www.linkedin.com/in/salma-zakaria-005x?utm_source=share_via&utm_content=profile&utm_medium=member_ios)) |
