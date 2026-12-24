@@ -185,15 +185,19 @@ Consult the technical documentation for the operational checklist and troublesho
 
 ## Development Team
 
-### Enshirah Ahmad Khader 
-**Network Security & Digital Evidence Collection**
+### Enshirah Ahmad Khader
+**Network Security, Red Team & Digital Forensics**
 
-- Virtual laboratory and network architecture
-- Server configuration and network hardening
-- Authorized Red Team security assessment
-- Suricata, Wireshark, and UFW monitoring
-- Wazuh integration
-- Digital evidence acquisition and preservation
+- Virtual Enterprise Lab Design & Secure Network Architecture
+- Vulnerability Assessment & Authorized Penetration Testing
+- Wazuh SIEM Deployment & Cross-Platform Endpoint Integration
+- Centralized Security Monitoring & Security Telemetry Collection
+- Suricata IDS Implementation & Custom Detection Rule Development
+- Network Traffic Analysis & Packet-Level Investigation
+- Linux Server Hardening & Firewall Security
+- Threat Detection Testing & Security Control Validation
+- Digital Evidence Acquisition & Preservation
+- SHA-256 Evidence Integrity Verification & Acquisition Documentation
 
 
 ### Salma Zakaria Abd
