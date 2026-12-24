@@ -188,16 +188,19 @@ Consult the technical documentation for the operational checklist and troublesho
 ### Enshirah Ahmad Khader
 **Network Security, Red Team & Digital Forensics**
 
-- Virtual Enterprise Lab Design & Secure Network Architecture
-- Vulnerability Assessment & Authorized Penetration Testing
-- Wazuh SIEM Deployment & Cross-Platform Endpoint Integration
-- Centralized Security Monitoring & Security Telemetry Collection
+- Virtual Enterprise Lab Design & Network Segmentation
+- Vulnerability Assessment & Authorized Red Team Security Testing
+- Wazuh SIEM Deployment & Windows/Linux Endpoint Integration
+- Centralized Security Monitoring & Authentication Log Analysis
 - Suricata IDS Implementation & Custom Detection Rule Development
-- Network Traffic Analysis & Packet-Level Investigation
-- Linux Server Hardening & Firewall Security
-- Threat Detection Testing & Security Control Validation
-- Digital Evidence Acquisition & Preservation
-- SHA-256 Evidence Integrity Verification & Acquisition Documentation
+- Wireshark Packet Capture & Network Traffic Analysis
+- Linux Server Hardening, SSH Access Control & UFW Firewall Security
+- Secure Agent Connectivity, TLS Certificate Verification & Network Troubleshooting
+- NTP/Chrony Time Synchronization
+- Threat Detection Testing, Firewall Validation & Security Retesting
+- Multi-Source Security Telemetry Acquisition & Export
+- Digital Evidence Acquisition, Preservation & Secure Transfer
+- SHA-256 Evidence Integrity Verification & Forensic Backup Validation
 
 
 ### Salma Zakaria Abd
