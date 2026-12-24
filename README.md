@@ -106,7 +106,7 @@ Selected scenarios will be evaluated using detection rate, false positive rate, 
 | Salma Zakaria Abed | [sal-x-x](https://github.com/sal-x-x) |
 
 **Project:** Cybersecurity Diploma Graduation Project  
-**Institution:** HU
+
 
 ## Ethical and Legal Notice
 
